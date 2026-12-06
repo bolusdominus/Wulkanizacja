@@ -1,29 +1,19 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import json
 import os
 import re
+import html as html_lib
 from datetime import datetime, date, timedelta
 import pandas as pd
 import io
-
-import streamlit as st
-
-hide_github_icon = """
-<style>
-.stAppToolbar [data-testid="stToolbarActions"] {
-    display: none;
-}
-</style>
-"""
-st.markdown(hide_github_icon, unsafe_allow_html=True)
-
 
 # --- KONFIGURACJA STRONY STREAMLIT ---
 st.set_page_config(
     page_title="4KołaMag - Terminarz i Magazyn Opon",
     page_icon="🛞",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 # Ścieżki do plików
@@ -491,12 +481,136 @@ st.markdown("""
         margin-bottom: 8px;
     }
 
+    /* Karty depozytów w Magazynie (czytelne na telefonie i PC) */
+    .dep-card {
+        background: #131b2e;
+        border: 1px solid #23314d;
+        border-left: 4px solid #10b981;
+        border-radius: 10px;
+        padding: 10px 14px;
+        margin-bottom: 6px;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+    }
+    .dep-card.dep-aging {
+        border-left-color: #f59e0b;
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), #131b2e);
+    }
+    .dep-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 6px;
+    }
+    .dep-id-badge {
+        background: rgba(56, 189, 248, 0.16);
+        color: #38bdf8;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        padding: 2px 8px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.4px;
+    }
+    .dep-plate-badge {
+        background: #f8fafc;
+        color: #0f172a;
+        padding: 2px 9px;
+        border-radius: 5px;
+        font-size: 13px;
+        font-weight: 900;
+        letter-spacing: 0.5px;
+        border: 1px solid #94a3b8;
+    }
+    .dep-loc-badge {
+        background: rgba(16, 185, 129, 0.18);
+        color: #34d399;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        padding: 2px 8px;
+        border-radius: 14px;
+        font-size: 11.5px;
+        font-weight: 800;
+    }
+    .dep-days-badge {
+        background: rgba(148, 163, 184, 0.15);
+        color: #cbd5e1;
+        padding: 2px 8px;
+        border-radius: 14px;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    .dep-days-badge.warn {
+        background: rgba(245, 158, 11, 0.22);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+    .dep-card-body {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        font-size: 13px;
+        color: #e2e8f0;
+        line-height: 1.45;
+    }
+    .dep-card-body strong {
+        color: #ffffff;
+    }
+    .dep-phone-link {
+        color: #38bdf8 !important;
+        text-decoration: none !important;
+        font-weight: 700;
+    }
+    .dep-notes-row {
+        margin-top: 5px;
+        padding-top: 5px;
+        border-top: 1px dashed rgba(255,255,255,0.1);
+        font-size: 12px;
+        color: #94a3b8;
+    }
+    .module-divider-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #101726;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        padding: 6px 12px;
+        margin-bottom: 10px;
+    }
+    .module-divider-title {
+        font-size: 14px;
+        font-weight: 800;
+        color: #f8fafc;
+    }
+    .module-divider-badge {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 12px;
+    }
+    .mod-badge-dep {
+        background: rgba(16, 185, 129, 0.18);
+        color: #34d399;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .mod-badge-cal {
+        background: rgba(56, 189, 248, 0.18);
+        color: #38bdf8;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .mod-badge-sys {
+        background: rgba(148, 163, 184, 0.18);
+        color: #cbd5e1;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+
     /* Responsywność dla telefonów (ekrany <= 768px) */
     @media (max-width: 768px) {
         .block-container {
-            padding-left: 0.5rem !important;
-            padding-right: 0.5rem !important;
-            padding-top: 0.6rem !important;
+            padding-left: 0.45rem !important;
+            padding-right: 0.45rem !important;
+            padding-top: 0.4rem !important;
         }
         .phone-hero-banner {
             flex-direction: column;
@@ -511,13 +625,421 @@ st.markdown("""
             font-size: 11px;
             gap: 6px;
         }
+        .dep-card {
+            padding: 9px 10px;
+        }
+        .dep-card-body {
+            font-size: 12.5px;
+            gap: 4px 12px;
+        }
     }
 </style>
 """, unsafe_allow_html=True)
 
 # --- OBSŁUGA BAZY DANYCH I KONFIGURACJI ---
+def normalize_plate(p):
+    return re.sub(r'\s+', ' ', str(p or "").strip().upper())
+
+def sync_clients_from_records(data):
+    """Uzupełnia kartotekę klientów z istniejących depozytów i archiwum (bez utraty zapisanych danych)."""
+    clients = data.setdefault("clients", [])
+    by_acronym = {str(c.get("acronym", "")).strip().lower(): c for c in clients if str(c.get("acronym", "")).strip()}
+
+    for src_key in ("deposits", "archive"):
+        for rec in data.get(src_key, []):
+            acr = str(rec.get("clientName", "")).strip()
+            if not acr:
+                continue
+            k = acr.lower()
+            phone = str(rec.get("clientPhone", "") or "").strip()
+            address = str(rec.get("clientAddress", "") or "").strip()
+            email = str(rec.get("clientEmail", "") or "").strip()
+            plate = normalize_plate(rec.get("carLicensePlate", ""))
+
+            if k not in by_acronym:
+                new_c = {
+                    "acronym": acr,
+                    "phone": phone,
+                    "address": address,
+                    "email": email,
+                    "plates": [plate] if plate else []
+                }
+                clients.append(new_c)
+                by_acronym[k] = new_c
+            else:
+                c = by_acronym[k]
+                if phone and not c.get("phone"):
+                    c["phone"] = phone
+                if address and not c.get("address"):
+                    c["address"] = address
+                if email and not c.get("email"):
+                    c["email"] = email
+                c.setdefault("plates", [])
+                if plate and plate not in c["plates"]:
+                    c["plates"].append(plate)
+    return data
+
+def upsert_client(data, acronym, phone="", address="", email="", plate=""):
+    """Zapisuje lub aktualizuje klienta w kartotece (zapamiętuje Akronim, Telefon, Adres, E-mail oraz wiele Nr Rej.)."""
+    acr = str(acronym or "").strip()
+    if not acr:
+        return
+    clients = data.setdefault("clients", [])
+    phone_c = str(phone or "").strip()
+    addr_c = str(address or "").strip()
+    email_c = str(email or "").strip()
+    plate_c = normalize_plate(plate)
+
+    existing = next((c for c in clients if str(c.get("acronym", "")).strip().lower() == acr.lower()), None)
+    if existing:
+        existing["acronym"] = acr
+        if phone_c:
+            existing["phone"] = phone_c
+        if addr_c:
+            existing["address"] = addr_c
+        if email_c:
+            existing["email"] = email_c
+        existing.setdefault("plates", [])
+        if plate_c and plate_c not in existing["plates"]:
+            existing["plates"].append(plate_c)
+    else:
+        clients.append({
+            "acronym": acr,
+            "phone": phone_c,
+            "address": addr_c,
+            "email": email_c,
+            "plates": [plate_c] if plate_c else []
+        })
+
+def get_deposit_code(dep):
+    """Zwraca krótki, czytelny identyfikator depozytu do wydruku i wyszukiwania."""
+    if dep.get("receiptNo"):
+        return str(dep["receiptNo"]).strip()
+    raw_id = str(dep.get("id", "")).strip()
+    if not raw_id:
+        return "DEP-000"
+    if len(raw_id) <= 12:
+        return raw_id.upper()
+    return f"DEP-{raw_id[:6].upper()}"
+
+def generate_deposit_code(data):
+    """Generuje kolejny krótki unikalny identyfikator pokwitowania np. D-26-0004."""
+    yr = date.today().strftime("%y")
+    all_recs = data.get("deposits", []) + data.get("archive", [])
+    existing_codes = {get_deposit_code(r).upper() for r in all_recs}
+    max_num = len(all_recs)
+    for code in existing_codes:
+        m = re.search(r'(\d+)$', code)
+        if m:
+            try:
+                val = int(m.group(1))
+                if val < 999999:
+                    max_num = max(max_num, val)
+            except Exception:
+                pass
+    next_num = max_num + 1
+    while True:
+        cand = f"D-{yr}-{next_num:04d}"
+        if cand.upper() not in existing_codes:
+            return cand
+        next_num += 1
+
+def build_receipt_html(dep, workshop_header="Wulkanizacja Michał • Tel. 600 223 669"):
+    """Buduje dokument HTML pokwitowania przyjęcia depozytu na pół kartki A4 (bez wartości/ceny)."""
+    code = html_lib.escape(get_deposit_code(dep))
+    client = html_lib.escape(str(dep.get("clientName", "") or "—"))
+    phone = html_lib.escape(str(dep.get("clientPhone", "") or "—"))
+    address = html_lib.escape(str(dep.get("clientAddress", "") or "—"))
+    plate = html_lib.escape(str(dep.get("carLicensePlate", "") or "—"))
+    dep_date = html_lib.escape(str(dep.get("depositDate", date.today().strftime("%Y-%m-%d"))))
+    t_size = html_lib.escape(str(dep.get("tireSize", "") or "Nie podano"))
+    t_brand = html_lib.escape(str(dep.get("tireBrand", "") or "Nie podano"))
+    t_season = html_lib.escape(str(dep.get("tireSeason", "") or "—"))
+    t_rim = html_lib.escape(str(dep.get("tireRimType", "") or "Brak (same opony)"))
+    qty = dep.get("quantity", 4)
+    try:
+        qty_str = f"{int(qty)} szt."
+    except Exception:
+        qty_str = "4 szt."
+    notes = html_lib.escape(str(dep.get("notes", "") or "Brak uwag"))
+    ws_hdr = html_lib.escape(str(workshop_header))
+
+    return f"""<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Pokwitowanie Depozytu {code}</title>
+<style>
+  @page {{
+    size: A4 portrait;
+    margin: 7mm 10mm;
+  }}
+  * {{
+    box-sizing: border-box;
+    font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+  }}
+  body {{
+    margin: 0;
+    padding: 8px;
+    background: #f1f5f9;
+    color: #0f172a;
+  }}
+  .print-toolbar {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    background: #0f172a;
+    color: #ffffff;
+    border-radius: 8px;
+  }}
+  .print-btn {{
+    background: #0284c7;
+    color: #ffffff;
+    border: none;
+    padding: 9px 18px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }}
+  .print-btn:hover {{
+    background: #0369a1;
+  }}
+  .receipt-sheet {{
+    width: 100%;
+    max-width: 190mm;
+    min-height: 126mm;
+    max-height: 136mm;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 2px solid #0f172a;
+    border-radius: 4px;
+    padding: 12px 16px 10px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }}
+  .top-row {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    gap: 12px;
+  }}
+  .ws-name {{
+    font-size: 17px;
+    font-weight: 900;
+    letter-spacing: 0.3px;
+    color: #0f172a;
+  }}
+  .ws-sub {{
+    font-size: 11px;
+    color: #334155;
+    margin-top: 2px;
+  }}
+  .doc-title {{
+    font-size: 12.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-top: 5px;
+  }}
+  .id-box {{
+    border: 2.5px solid #0f172a;
+    padding: 5px 12px;
+    text-align: center;
+    background: #f8fafc;
+    min-width: 155px;
+  }}
+  .id-label {{
+    font-size: 9px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #334155;
+  }}
+  .id-val {{
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    color: #000000;
+    margin-top: 1px;
+  }}
+  .grid-2 {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 9px;
+  }}
+  .section-box {{
+    border: 1px solid #94a3b8;
+    border-radius: 3px;
+    padding: 7px 10px;
+  }}
+  .sec-title {{
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #334155;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 3px;
+    margin-bottom: 5px;
+  }}
+  .row-item {{
+    font-size: 12px;
+    line-height: 1.45;
+    margin-bottom: 2px;
+  }}
+  .row-item span.lbl {{
+    color: #475569;
+    font-weight: 600;
+  }}
+  .row-item strong {{
+    color: #000000;
+  }}
+  .notes-box {{
+    border: 1px solid #94a3b8;
+    border-radius: 3px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    margin-bottom: 10px;
+    min-height: 28px;
+  }}
+  .sign-row {{
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 14px;
+  }}
+  .sign-col {{
+    flex: 1;
+    text-align: center;
+  }}
+  .sign-line {{
+    border-top: 1px dotted #0f172a;
+    margin-top: 22px;
+    padding-top: 3px;
+    font-size: 10px;
+    color: #334155;
+  }}
+  .foot-note {{
+    margin-top: 8px;
+    font-size: 9.5px;
+    color: #475569;
+    text-align: center;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 4px;
+  }}
+  .cut-line {{
+    max-width: 190mm;
+    margin: 8px auto 0 auto;
+    border-top: 1.5px dashed #64748b;
+    text-align: center;
+    font-size: 9px;
+    color: #64748b;
+    padding-top: 2px;
+  }}
+  @media print {{
+    body {{
+      background: #ffffff;
+      padding: 0;
+    }}
+    .print-toolbar {{
+      display: none !important;
+    }}
+    .receipt-sheet {{
+      box-shadow: none;
+      margin: 0;
+      width: 100%;
+      max-width: 100%;
+    }}
+    .cut-line {{
+      max-width: 100%;
+    }}
+  }}
+</style>
+</head>
+<body>
+  <div class="print-toolbar">
+    <span style="font-size: 13px; font-weight: 700;">📄 Podgląd pokwitowania (format 1/2 kartki A4 • bez wartości)</span>
+    <button class="print-btn" onclick="window.print()">🖨️ Drukuj Pokwitowanie (1/2 A4)</button>
+  </div>
+
+  <div class="receipt-sheet">
+    <div>
+      <div class="top-row">
+        <div>
+          <div class="ws-name">🛞 4KołaMag — Przechowalnia Opon</div>
+          <div class="ws-sub">{ws_hdr}</div>
+          <div class="doc-title">Pokwitowanie przyjęcia opon / kół do depozytu</div>
+        </div>
+        <div class="id-box">
+          <div class="id-label">Identyfikator Depozytu</div>
+          <div class="id-val">{code}</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="section-box">
+          <div class="sec-title">KTO (Klient i Pojazd)</div>
+          <div class="row-item"><span class="lbl">Klient / Akronim:</span> <strong>{client}</strong></div>
+          <div class="row-item"><span class="lbl">Nr rejestracyjny:</span> <strong>{plate}</strong></div>
+          <div class="row-item"><span class="lbl">Telefon:</span> <strong>{phone}</strong></div>
+          <div class="row-item"><span class="lbl">Adres:</span> <strong>{address}</strong></div>
+        </div>
+        <div class="section-box">
+          <div class="sec-title">KIEDY i CO (Przedmiot Depozytu)</div>
+          <div class="row-item"><span class="lbl">Data przyjęcia:</span> <strong>{dep_date}</strong></div>
+          <div class="row-item"><span class="lbl">Ilość / Sezon:</span> <strong>{qty_str} • {t_season}</strong></div>
+          <div class="row-item"><span class="lbl">Rozmiar / Marka:</span> <strong>{t_size} • {t_brand}</strong></div>
+          <div class="row-item"><span class="lbl">Felgi:</span> <strong>{t_rim}</strong></div>
+        </div>
+      </div>
+
+      <div class="notes-box">
+        <strong>Uwagi / stan opon i felg:</strong> {notes}
+      </div>
+    </div>
+
+    <div>
+      <div class="sign-row">
+        <div class="sign-col">
+          <div class="sign-line">Data i podpis przyjmującego (Warsztat)</div>
+        </div>
+        <div class="sign-col">
+          <div class="sign-line">Podpis klienta (potwierdzenie zdania)</div>
+        </div>
+      </div>
+      <div class="foot-note">
+        Prosimy zachować pokwitowanie. Identyfikator <strong>{code}</strong> służy do szybkiego wyszukania i wydania depozytu.
+      </div>
+    </div>
+  </div>
+  <div class="cut-line">✂ - - - - - - - - - - - - - - - - linia cięcia (pół kartki A4) - - - - - - - - - - - - - - - - ✂</div>
+</body>
+</html>"""
+
+def render_deposit_receipt(dep, workshop_header="Wulkanizacja Michał • Tel. 600 223 669", key_suffix="main"):
+    """Wyświetla podgląd pokwitowania z przyciskiem drukowania na pół kartki A4 oraz pobrania HTML."""
+    code = get_deposit_code(dep)
+    rec_html = build_receipt_html(dep, workshop_header)
+    components.html(rec_html, height=540, scrolling=True)
+    st.download_button(
+        label=f"⬇️ Pobierz pokwitowanie {code} do druku (.html)",
+        data=rec_html.encode("utf-8"),
+        file_name=f"pokwitowanie_{code}.html",
+        mime="text/html",
+        use_container_width=True,
+        key=f"dl_receipt_{code}_{key_suffix}"
+    )
+
 def load_db():
-    default_db = {"deposits": [], "archive": [], "appointments": []}
+    default_db = {"deposits": [], "archive": [], "appointments": [], "clients": []}
     if not os.path.exists(DB_FILE):
         return default_db
     try:
@@ -526,9 +1048,11 @@ def load_db():
             data.setdefault("deposits", [])
             data.setdefault("archive", [])
             data.setdefault("appointments", [])
+            data.setdefault("clients", [])
+            sync_clients_from_records(data)
             return data
     except Exception:
-        return {"deposits": [], "archive": [], "appointments": []}
+        return {"deposits": [], "archive": [], "appointments": [], "clients": []}
 
 def save_db(data):
     try:
@@ -888,42 +1412,41 @@ if "cal_date" not in st.session_state:
 if "ai_proposed_visit" not in st.session_state:
     st.session_state["ai_proposed_visit"] = None
 if "current_nav_page" not in st.session_state:
-    st.session_state["current_nav_page"] = "admin_cal" if st.session_state.get("authenticated") else "public_cal"
+    st.session_state["current_nav_page"] = "dashboard" if st.session_state.get("authenticated") else "public_cal"
+if "dep_loc_filter" not in st.session_state:
+    st.session_state["dep_loc_filter"] = "Wszystkie"
+if "dep_receipt_id" not in st.session_state:
+    st.session_state["dep_receipt_id"] = None
+if "dep_confirm_release_id" not in st.session_state:
+    st.session_state["dep_confirm_release_id"] = None
+if "last_created_deposit" not in st.session_state:
+    st.session_state["last_created_deposit"] = None
 
-# --- GÓRNY PASEK NAWIGACJI ---
-header_col1, header_col2 = st.columns([3, 1])
-
-with header_col1:
-    st.markdown("""
-    <div class="top-brand">
-        <div class="top-brand-icon">🛞</div>
-        <div>
-            <div class="top-brand-title">4KołaMag – Terminarz Wulkanizacji i Magazyn Opon</div>
-            <div class="top-brand-sub">Zintegrowany system obsługi stanowisk warsztatowych i depozytów</div>
+# --- GÓRNY PASEK (TYLKO DLA NIEZALOGOWANYCH — PO ZALOGOWANIU ZERO SEKCJI LOGOWANIA NA EKRANIE) ---
+if not st.session_state["authenticated"]:
+    header_col1, header_col2 = st.columns([4, 1])
+    with header_col1:
+        st.markdown("""
+        <div class="top-brand">
+            <div class="top-brand-icon">🛞</div>
+            <div>
+                <div class="top-brand-title">4KołaMag – Terminarz Wulkanizacji</div>
+                <div class="top-brand-sub">Podgląd wolnych terminów na stanowiskach warsztatowych</div>
+            </div>
         </div>
-    </div>
-    """, unsafe_allow_html=True)
+        """, unsafe_allow_html=True)
 
-with header_col2:
-    if not st.session_state["authenticated"]:
+    with header_col2:
         if not st.session_state["show_login_modal"]:
             if st.button("🔐 Zaloguj", use_container_width=True, help="Dostęp do panelu warsztatu dla pracowników"):
                 st.session_state["show_login_modal"] = True
                 st.rerun()
         else:
-            if st.button("✕ Zamknij logowanie", use_container_width=True):
+            if st.button("✕ Zamknij", use_container_width=True):
                 st.session_state["show_login_modal"] = False
                 st.rerun()
-    else:
-        st.caption(f"👤 `{st.session_state['logged_user']}`")
-        if st.button("🚪 Wyloguj", use_container_width=True):
-            st.session_state["authenticated"] = False
-            st.session_state["logged_user"] = ""
-            st.session_state["show_login_modal"] = False
-            st.session_state["current_nav_page"] = "public_cal"
-            st.rerun()
 
-# --- OKIENKO LOGOWANIA ---
+# --- OKIENKO LOGOWANIA (WYŁĄCZNIE GDY NIEZALOGOWANY I KLIKNIĘTO ZALOGUJ) ---
 if not st.session_state["authenticated"] and st.session_state["show_login_modal"]:
     st.markdown("---")
     login_c1, login_c2, login_c3 = st.columns([1, 2, 1])
@@ -956,8 +1479,7 @@ if not st.session_state["authenticated"] and st.session_state["show_login_modal"
                 st.session_state["authenticated"] = True
                 st.session_state["logged_user"] = login_email
                 st.session_state["show_login_modal"] = False
-                st.session_state["current_nav_page"] = "admin_cal"
-                st.success("Zalogowano pomyślnie!")
+                st.session_state["current_nav_page"] = "dashboard"
                 st.rerun()
 
         if b_close.button("Anuluj", use_container_width=True):
@@ -965,64 +1487,100 @@ if not st.session_state["authenticated"] and st.session_state["show_login_modal"
             st.rerun()
     st.markdown("---")
 
-# --- PASEK BOCZNY (PRZYCISKI POGRUPOWANE I LEŻĄCE OBOK SIEBIE) ---
+# --- NAWIGACJA DLA ZALOGOWANYCH (MOCNE ROZDZIELENIE MODUŁÓW + KOMPAKTOWY PASEK MOBILE) ---
 if st.session_state["authenticated"]:
-    st.sidebar.markdown("## 🛞 Panel Warsztatu")
-    st.sidebar.success(f"Zalogowano jako:\n`{st.session_state['logged_user']}`")
+    curr_pg = st.session_state.get("current_nav_page", "dashboard")
+    in_dep_module = curr_pg in ("dashboard", "intake", "archive", "clients")
+    in_cal_module = curr_pg in ("admin_cal", "public_cal")
+    in_cfg_module = curr_pg == "config"
 
-    # GRUPA 1: TERMINARZ I KALENDARZ (BŁĘKITNY AKCENT)
-    st.sidebar.markdown('<div class="nav-group-title group-cal">📅 TERMINARZ I WIZYTY</div>', unsafe_allow_html=True)
-    c_cal1, c_cal2 = st.sidebar.columns(2)
-    is_admin_cal = (st.session_state.get("current_nav_page") == "admin_cal")
-    is_pub_cal = (st.session_state.get("current_nav_page") == "public_cal")
-
-    if c_cal1.button("📅 Admin", key="nav_btn_admin_cal", use_container_width=True, type="primary" if is_admin_cal else "secondary"):
-        st.session_state["current_nav_page"] = "admin_cal"
-        st.rerun()
-
-    if c_cal2.button("👁️ Klient", key="nav_btn_public_cal", use_container_width=True, type="primary" if is_pub_cal else "secondary"):
-        st.session_state["current_nav_page"] = "public_cal"
-        st.rerun()
-
-    # GRUPA 2: MAGAZYN OPON I DEPOZYTY (SZMARAGDOWY AKCENT)
-    st.sidebar.markdown('<div class="nav-group-title group-mag">📦 MAGAZYN OPON</div>', unsafe_allow_html=True)
-    c_mag1, c_mag2 = st.sidebar.columns(2)
-    is_dash = (st.session_state.get("current_nav_page") == "dashboard")
-    is_intake = (st.session_state.get("current_nav_page") == "intake")
-
-    if c_mag1.button("📊 Magazyn", key="nav_btn_dashboard", use_container_width=True, type="primary" if is_dash else "secondary"):
+    # Górny zwarty przełącznik głównych modułów (wygodny na telefonie i PC)
+    mod_c1, mod_c2, mod_c3 = st.columns([2, 2, 1])
+    if mod_c1.button("📦 DEPOZYTY OPON", key="top_mod_dep", use_container_width=True, type="primary" if in_dep_module else "secondary"):
         st.session_state["current_nav_page"] = "dashboard"
         st.rerun()
+    if mod_c2.button("📅 TERMINARZ WIZYT", key="top_mod_cal", use_container_width=True, type="primary" if in_cal_module else "secondary"):
+        st.session_state["current_nav_page"] = "admin_cal"
+        st.rerun()
+    if mod_c3.button("⚙️ Ustawienia", key="top_mod_cfg", use_container_width=True, type="primary" if in_cfg_module else "secondary"):
+        st.session_state["current_nav_page"] = "config"
+        st.rerun()
 
-    if c_mag2.button("➕ Nowy", key="nav_btn_intake", use_container_width=True, type="primary" if is_intake else "secondary"):
+    # Podmenu kontekstowe — widoczne TYLKO dla wybranego modułu (pełne rozdzielenie funkcji!)
+    if in_dep_module:
+        sub1, sub2, sub3, sub4 = st.columns(4)
+        if sub1.button("📊 Baza Depozytów", key="sub_dep_dash", use_container_width=True, type="primary" if curr_pg == "dashboard" else "secondary"):
+            st.session_state["current_nav_page"] = "dashboard"
+            st.rerun()
+        if sub2.button("➕ Nowy Depozyt", key="sub_dep_new", use_container_width=True, type="primary" if curr_pg == "intake" else "secondary"):
+            st.session_state["current_nav_page"] = "intake"
+            st.rerun()
+        if sub3.button("📜 Archiwum", key="sub_dep_arch", use_container_width=True, type="primary" if curr_pg == "archive" else "secondary"):
+            st.session_state["current_nav_page"] = "archive"
+            st.rerun()
+        if sub4.button("👥 Klienci", key="sub_dep_cli", use_container_width=True, type="primary" if curr_pg == "clients" else "secondary"):
+            st.session_state["current_nav_page"] = "clients"
+            st.rerun()
+    elif in_cal_module:
+        sub1, sub2 = st.columns(2)
+        if sub1.button("📅 Kalendarz Warsztatu (Admin)", key="sub_cal_adm", use_container_width=True, type="primary" if curr_pg == "admin_cal" else "secondary"):
+            st.session_state["current_nav_page"] = "admin_cal"
+            st.rerun()
+        if sub2.button("👁️ Podgląd Publiczny (Klient)", key="sub_cal_pub", use_container_width=True, type="primary" if curr_pg == "public_cal" else "secondary"):
+            st.session_state["current_nav_page"] = "public_cal"
+            st.rerun()
+
+    # PASEK BOCZNY (SIDEBAR) — POGRUPOWANE PRZYCISKI + DYSKRETNE WYLOGOWANIE
+    st.sidebar.markdown("### 🛞 4KołaMag")
+
+    # GRUPA 1: MAGAZYN OPON I DEPOZYTY (SZMARAGDOWY AKCENT)
+    st.sidebar.markdown('<div class="nav-group-title group-mag">📦 MAGAZYN I DEPOZYTY</div>', unsafe_allow_html=True)
+    c_mag1, c_mag2 = st.sidebar.columns(2)
+    if c_mag1.button("📊 Baza", key="nav_btn_dashboard", use_container_width=True, type="primary" if curr_pg == "dashboard" else "secondary"):
+        st.session_state["current_nav_page"] = "dashboard"
+        st.rerun()
+    if c_mag2.button("➕ Nowy", key="nav_btn_intake", use_container_width=True, type="primary" if curr_pg == "intake" else "secondary"):
         st.session_state["current_nav_page"] = "intake"
         st.rerun()
 
-    is_arch = (st.session_state.get("current_nav_page") == "archive")
-    if st.sidebar.button("📜 Archiwum Wydanych Opon", key="nav_btn_archive", use_container_width=True, type="primary" if is_arch else "secondary"):
+    c_mag3, c_mag4 = st.sidebar.columns(2)
+    if c_mag3.button("📜 Archiwum", key="nav_btn_archive", use_container_width=True, type="primary" if curr_pg == "archive" else "secondary"):
         st.session_state["current_nav_page"] = "archive"
+        st.rerun()
+    if c_mag4.button("👥 Klienci", key="nav_btn_clients", use_container_width=True, type="primary" if curr_pg == "clients" else "secondary"):
+        st.session_state["current_nav_page"] = "clients"
+        st.rerun()
+
+    # GRUPA 2: TERMINARZ I KALENDARZ (BŁĘKITNY AKCENT)
+    st.sidebar.markdown('<div class="nav-group-title group-cal">📅 TERMINARZ I WIZYTY</div>', unsafe_allow_html=True)
+    c_cal1, c_cal2 = st.sidebar.columns(2)
+    if c_cal1.button("📅 Admin", key="nav_btn_admin_cal", use_container_width=True, type="primary" if curr_pg == "admin_cal" else "secondary"):
+        st.session_state["current_nav_page"] = "admin_cal"
+        st.rerun()
+    if c_cal2.button("👁️ Klient", key="nav_btn_public_cal", use_container_width=True, type="primary" if curr_pg == "public_cal" else "secondary"):
+        st.session_state["current_nav_page"] = "public_cal"
         st.rerun()
 
     # GRUPA 3: SYSTEM I USTAWIENIA (SZARY AKCENT)
     st.sidebar.markdown('<div class="nav-group-title group-sys">⚙️ USTAWIENIA</div>', unsafe_allow_html=True)
-    is_cfg = (st.session_state.get("current_nav_page") == "config")
-    if st.sidebar.button("⚙️ Konfiguracja & Słowniki", key="nav_btn_config", use_container_width=True, type="primary" if is_cfg else "secondary"):
+    if st.sidebar.button("⚙️ Konfiguracja & Słowniki", key="nav_btn_config", use_container_width=True, type="primary" if curr_pg == "config" else "secondary"):
         st.session_state["current_nav_page"] = "config"
         st.rerun()
 
     deposits = db_data.get("deposits", [])
     archive = db_data.get("archive", [])
     appointments = db_data.get("appointments", [])
+    clients_list = db_data.get("clients", [])
 
     st.sidebar.markdown("---")
-    st.sidebar.caption("📦 **Podsumowanie bazy:**")
-    st.sidebar.write(f"• Depozyty w magazynie: `{len(deposits)}`")
-    st.sidebar.write(f"• Archiwum wydanych: `{len(archive)}`")
-    st.sidebar.write(f"• Wizyty w terminarzu: `{len(appointments)}`")
+    st.sidebar.caption(f"📦 Depozyty: **{len(deposits)}** • 📜 Archiwum: **{len(archive)}**")
+    st.sidebar.caption(f"👥 Klienci: **{len(clients_list)}** • 📅 Wizyty: **{len(appointments)}**")
+    st.sidebar.caption(f"👤 `{st.session_state['logged_user']}`")
 
     if st.sidebar.button("🚪 Wyloguj się", key="btn_side_logout", use_container_width=True):
         st.session_state["authenticated"] = False
         st.session_state["logged_user"] = ""
+        st.session_state["show_login_modal"] = False
         st.session_state["current_nav_page"] = "public_cal"
         st.rerun()
 
@@ -1834,172 +2392,576 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
 
 
 # ==========================================================
-# 3. DASHBOARD & MAGAZYN OPON (DLA ZALOGOWANYCH)
+# 3. DASHBOARD & BAZA DEPOZYTÓW (DLA ZALOGOWANYCH)
 # ==========================================================
 elif active_page == "dashboard" and st.session_state["authenticated"]:
-    st.header("📊 Stan Magazynu Opon")
-
     deposits = db_data.get("deposits", [])
+    count_all = len(deposits)
     count_wiata = sum(1 for d in deposits if str(d.get("location", "")).lower() == "wiata")
     count_tdol = sum(1 for d in deposits if str(d.get("location", "")).lower() in ["tdół", "tdol"])
     count_tgora = sum(1 for d in deposits if str(d.get("location", "")).lower() in ["tgóra", "tgora"])
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("📦 Łącznie Depozytów", len(deposits))
-    m2.metric("Wiata", count_wiata)
-    m3.metric("Tdół", count_tdol)
-    m4.metric("Tgóra", count_tgora)
-
     aging = [d for d in deposits if calculate_days(d.get("depositDate", "")) >= 180]
-    if aging:
-        st.warning(f"⚠️ **Wykryto {len(aging)} depozytów zalegających powyżej 180 dni!**")
-        df_ag = pd.DataFrame(aging)
-        df_ag["Dni"] = df_ag["depositDate"].apply(calculate_days)
-        st.dataframe(df_ag[["carLicensePlate", "clientName", "clientPhone", "tireBrand", "tireSize", "location", "depositDate", "Dni"]].rename(columns={
-            "carLicensePlate": "Rejestracja",
-            "clientName": "Klient",
-            "clientPhone": "Telefon",
-            "tireBrand": "Marka",
-            "tireSize": "Rozmiar",
-            "location": "Lokalizacja",
-            "depositDate": "Przyjęto"
-        }), use_container_width=True)
+    count_aging = len(aging)
 
-    st.subheader("Baza Wszystkich Depozytów")
-    c_s, c_f = st.columns([3, 1])
-    search_q = c_s.text_input("🔍 Wyszukaj (rejestracja, klient, telefon, opony):", "").lower().strip()
-    loc_filter = c_f.selectbox("Filtruj lokalizację:", ["Wszystkie", "wiata", "Tdół", "Tgóra"])
+    st.markdown(f"""
+    <div class="module-divider-bar">
+        <span class="module-divider-title">📦 Magazyn i Baza Depozytów Opon</span>
+        <span class="module-divider-badge mod-badge-dep">Aktywne: {count_all}</span>
+    </div>
+    """, unsafe_allow_html=True)
 
+    # AKTYWNE PRZYCISKI DASHBOARDU — KLIKNIĘCIE FILTRUJE LISTĘ PONIŻEJ
+    cur_f = st.session_state.get("dep_loc_filter", "Wszystkie")
+    k1, k2, k3, k4, k5 = st.columns(5)
+    if k1.button(f"📦 Wszystkie ({count_all})", key="kpi_dep_all", use_container_width=True, type="primary" if cur_f == "Wszystkie" else "secondary"):
+        st.session_state["dep_loc_filter"] = "Wszystkie"
+        st.rerun()
+    if k2.button(f"🏠 Wiata ({count_wiata})", key="kpi_dep_wiata", use_container_width=True, type="primary" if cur_f == "wiata" else "secondary"):
+        st.session_state["dep_loc_filter"] = "wiata"
+        st.rerun()
+    if k3.button(f"⬇️ Tdół ({count_tdol})", key="kpi_dep_tdol", use_container_width=True, type="primary" if cur_f == "Tdół" else "secondary"):
+        st.session_state["dep_loc_filter"] = "Tdół"
+        st.rerun()
+    if k4.button(f"⬆️ Tgóra ({count_tgora})", key="kpi_dep_tgora", use_container_width=True, type="primary" if cur_f == "Tgóra" else "secondary"):
+        st.session_state["dep_loc_filter"] = "Tgóra"
+        st.rerun()
+    if k5.button(f"⚠️ >180 dni ({count_aging})", key="kpi_dep_aging", use_container_width=True, type="primary" if cur_f == "aging" else "secondary"):
+        st.session_state["dep_loc_filter"] = "aging"
+        st.rerun()
+
+    # Pasek wyszukiwania i trybu wyświetlania
+    c_s, c_view = st.columns([3, 1])
+    search_q = c_s.text_input(
+        "🔍 Wyszukaj (ID pokwitowania, rejestracja, akronim/klient, telefon, adres, rozmiar):",
+        "",
+        key="dep_search_input",
+        placeholder="np. D-26-0004, PRA24WPL, Bartek, 600..."
+    ).lower().strip()
+    view_mode = c_view.radio("Widok:", ["📱 Karty", "📋 Tabela"], horizontal=True, key="dep_view_mode")
+
+    # Etykieta aktywnego filtra
+    if cur_f != "Wszystkie":
+        filter_labels = {
+            "wiata": "Lokalizacja: Wiata",
+            "Tdół": "Lokalizacja: Tdół",
+            "Tgóra": "Lokalizacja: Tgóra",
+            "aging": "Zalegające ≥ 180 dni"
+        }
+        fc1, fc2 = st.columns([4, 1])
+        fc1.info(f"🔎 Aktywny filtr: **{filter_labels.get(cur_f, cur_f)}**")
+        if fc2.button("✕ Pokaż wszystkie", key="btn_clear_dep_filter", use_container_width=True):
+            st.session_state["dep_loc_filter"] = "Wszystkie"
+            st.rerun()
+
+    # Panel podglądu / wydruku pokwitowania (gdy wybrano przy rekordzie)
+    if st.session_state.get("dep_receipt_id"):
+        rec_dep = next((d for d in deposits if d.get("id") == st.session_state["dep_receipt_id"]), None)
+        if rec_dep:
+            rc_h1, rc_h2 = st.columns([4, 1])
+            rc_h1.markdown(f"#### 🖨️ Pokwitowanie depozytu `{get_deposit_code(rec_dep)}` — {rec_dep.get('carLicensePlate', '')}")
+            if rc_h2.button("✕ Zamknij podgląd", key="btn_close_rec_preview", use_container_width=True):
+                st.session_state["dep_receipt_id"] = None
+                st.rerun()
+            render_deposit_receipt(rec_dep, app_config.get("publicHeader", "Wulkanizacja Michał • Tel. 600 223 669"), key_suffix="dash")
+            st.markdown("---")
+        else:
+            st.session_state["dep_receipt_id"] = None
+
+    # Filtrowanie rekordów
     filtered = []
     for d in deposits:
-        if loc_filter != "Wszystkie" and str(d.get("location", "")).lower() != loc_filter.lower():
+        loc_val = str(d.get("location", "")).strip().lower()
+        days_stored = calculate_days(d.get("depositDate", ""))
+        if cur_f == "wiata" and loc_val != "wiata":
             continue
-        full_text = f"{d.get('carLicensePlate','')} {d.get('clientName','')} {d.get('clientPhone','')} {d.get('tireBrand','')} {d.get('tireSize','')}".lower()
+        elif cur_f == "Tdół" and loc_val not in ("tdół", "tdol"):
+            continue
+        elif cur_f == "Tgóra" and loc_val not in ("tgóra", "tgora"):
+            continue
+        elif cur_f == "aging" and days_stored < 180:
+            continue
+
+        dep_code = get_deposit_code(d)
+        full_text = " ".join([
+            dep_code,
+            str(d.get("id", "")),
+            str(d.get("carLicensePlate", "")),
+            str(d.get("clientName", "")),
+            str(d.get("clientPhone", "")),
+            str(d.get("clientAddress", "")),
+            str(d.get("clientEmail", "")),
+            str(d.get("tireBrand", "")),
+            str(d.get("tireSize", "")),
+            str(d.get("tireSeason", "")),
+            str(d.get("location", "")),
+            str(d.get("notes", ""))
+        ]).lower()
         if search_q in full_text:
             filtered.append(d)
 
     if filtered:
-        df_main = pd.DataFrame(filtered)
-        col_names = {
-            "carLicensePlate": "Nr Rejestracyjny",
-            "clientName": "Klient",
-            "clientPhone": "Telefon",
-            "tireBrand": "Marka",
-            "tireSize": "Rozmiar",
-            "tireSeason": "Sezon",
-            "quantity": "Sztuki",
-            "location": "Lokalizacja",
-            "depositDate": "Data Przyjęcia",
-            "price": "Cena (PLN)",
-            "notes": "Uwagi"
-        }
-        st.dataframe(df_main[[c for c in col_names.keys() if c in df_main.columns]].rename(columns=col_names), use_container_width=True)
+        st.caption(f"Wyświetlono: **{len(filtered)}** z {len(deposits)} aktywnych depozytów")
 
-        out = io.BytesIO()
-        with pd.ExcelWriter(out, engine='openpyxl') as wr:
-            df_main.to_excel(wr, index=False, sheet_name='Magazyn_Opon')
-        st.download_button(
-            "📥 Pobierz stan magazynu (.xlsx)",
-            data=out.getvalue(),
-            file_name=f"stan_magazynu_{date.today().strftime('%Y-%m-%d')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+        if view_mode == "📱 Karty":
+            for idx_d, d in enumerate(filtered):
+                dep_id = str(d.get("id", f"idx_{idx_d}"))
+                dep_code = html_lib.escape(get_deposit_code(d))
+                plate = html_lib.escape(str(d.get("carLicensePlate", "Brak rej.")))
+                client = html_lib.escape(str(d.get("clientName", "Brak nazwy")))
+                phone_raw = str(d.get("clientPhone", "") or "").strip()
+                phone_esc = html_lib.escape(phone_raw)
+                addr_raw = str(d.get("clientAddress", "") or "").strip()
+                addr_esc = html_lib.escape(addr_raw)
+                loc_esc = html_lib.escape(str(d.get("location", "—")))
+                t_size = html_lib.escape(str(d.get("tireSize", "") or "—"))
+                t_brand = html_lib.escape(str(d.get("tireBrand", "") or "—"))
+                t_season = html_lib.escape(str(d.get("tireSeason", "") or "—"))
+                t_rim = html_lib.escape(str(d.get("tireRimType", "") or "Brak"))
+                qty = d.get("quantity", 4)
+                try:
+                    qty_txt = f"{int(qty)} szt."
+                except Exception:
+                    qty_txt = "4 szt."
+                dep_date = html_lib.escape(str(d.get("depositDate", "—")))
+                days_val = calculate_days(d.get("depositDate", ""))
+                is_old = days_val >= 180
+                notes_raw = str(d.get("notes", "") or "").strip()
+                notes_esc = html_lib.escape(notes_raw)
+                price_val = d.get("price", 0)
 
-        st.markdown("---")
-        st.subheader("Wydanie depozytu klientowi")
-        col_sel, col_btn = st.columns([3, 1])
-        opts = {f"{d.get('carLicensePlate')} - {d.get('clientName')} ({d.get('tireSize')})": d.get("id") for d in deposits}
-        chosen_dep = col_sel.selectbox("Wybierz opony do wydania:", options=list(opts.keys()))
-        if col_btn.button("✓ Wydaj Opony", type="primary"):
-            tid = opts[chosen_dep]
-            target_dep = next((d for d in deposits if d.get("id") == tid), None)
-            if target_dep:
-                target_dep["status"] = "released"
-                target_dep["releaseDate"] = date.today().strftime("%Y-%m-%d")
-                db_data["deposits"] = [d for d in deposits if d.get("id") != tid]
-                db_data["archive"].insert(0, target_dep)
-                save_db(db_data)
-                st.success(f"Wydano opony dla rejestracji {target_dep.get('carLicensePlate')}!")
-                st.rerun()
+                phone_html = f'<a href="tel:{phone_esc}" class="dep-phone-link">📞 {phone_esc}</a>' if phone_raw else '<span style="color:#64748b;">Brak tel.</span>'
+                addr_html = f'<span>🏠 {addr_esc}</span>' if addr_raw else ""
+                notes_html = f'<div class="dep-notes-row">📝 Uwagi: {notes_esc}</div>' if notes_raw else ""
+
+                st.markdown(f"""
+                <div class="dep-card {'dep-aging' if is_old else ''}">
+                    <div class="dep-card-header">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span class="dep-id-badge">#{dep_code}</span>
+                            <span class="dep-plate-badge">🚗 {plate}</span>
+                            <strong style="font-size:14px; color:#f8fafc;">👤 {client}</strong>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span class="dep-loc-badge">📍 {loc_esc}</span>
+                            <span class="dep-days-badge {'warn' if is_old else ''}">{'⚠️ ' if is_old else '📅 '}{days_val} dni ({dep_date})</span>
+                        </div>
+                    </div>
+                    <div class="dep-card-body">
+                        <span>{phone_html}</span>
+                        {addr_html}
+                        <span>🛞 <strong>{qty_txt}</strong> • {t_size} • {t_brand}</span>
+                        <span>🌤️ {t_season} • Felgi: {t_rim}</span>
+                        <span style="color:#34d399; font-weight:700;">💰 {price_val} zł</span>
+                    </div>
+                    {notes_html}
+                </div>
+                """, unsafe_allow_html=True)
+
+                # Przyciski akcji bezpośrednio przy rekordzie
+                ac1, ac2 = st.columns([1, 1])
+                if ac1.button(f"🖨️ Pokwitowanie #{get_deposit_code(d)}", key=f"btn_rec_{dep_id}_{idx_d}", use_container_width=True):
+                    st.session_state["dep_receipt_id"] = dep_id
+                    st.session_state["dep_confirm_release_id"] = None
+                    st.rerun()
+
+                if ac2.button(f"✅ Wydaj opony ({d.get('carLicensePlate', '')})", key=f"btn_rel_{dep_id}_{idx_d}", use_container_width=True, type="primary"):
+                    st.session_state["dep_confirm_release_id"] = dep_id
+                    st.rerun()
+
+                # Bezpieczne potwierdzenie wydania przy wybranym rekordzie
+                if st.session_state.get("dep_confirm_release_id") == dep_id:
+                    st.warning(f"⚠️ Czy na pewno wydać depozyt **#{get_deposit_code(d)}** dla **{d.get('clientName')}** ({d.get('carLicensePlate')}) i przenieść do archiwum?")
+                    cf1, cf2 = st.columns(2)
+                    if cf1.button("✓ TAK, potwierdzam wydanie", key=f"btn_rel_yes_{dep_id}_{idx_d}", type="primary", use_container_width=True):
+                        d["status"] = "released"
+                        d["releaseDate"] = date.today().strftime("%Y-%m-%d")
+                        d["daysStored"] = days_val
+                        db_data["deposits"] = [x for x in deposits if x.get("id") != dep_id]
+                        db_data["archive"].insert(0, d)
+                        save_db(db_data)
+                        st.session_state["dep_confirm_release_id"] = None
+                        if st.session_state.get("dep_receipt_id") == dep_id:
+                            st.session_state["dep_receipt_id"] = None
+                        st.success(f"✅ Wydano opony dla {d.get('carLicensePlate')} (#{get_deposit_code(d)})!")
+                        st.rerun()
+                    if cf2.button("✕ Anuluj", key=f"btn_rel_no_{dep_id}_{idx_d}", use_container_width=True):
+                        st.session_state["dep_confirm_release_id"] = None
+                        st.rerun()
+
+        else:
+            df_main = pd.DataFrame(filtered)
+            df_main["receiptCode"] = [get_deposit_code(d) for d in filtered]
+            df_main["daysStoredCalc"] = [calculate_days(d.get("depositDate", "")) for d in filtered]
+            col_names = {
+                "receiptCode": "ID Pokwitowania",
+                "carLicensePlate": "Nr Rejestracyjny",
+                "clientName": "Klient / Akronim",
+                "clientPhone": "Telefon",
+                "clientAddress": "Adres",
+                "tireSize": "Rozmiar",
+                "tireBrand": "Marka",
+                "tireSeason": "Sezon",
+                "tireRimType": "Felgi",
+                "quantity": "Sztuki",
+                "location": "Lokalizacja",
+                "depositDate": "Data Przyjęcia",
+                "daysStoredCalc": "Dni",
+                "price": "Cena (PLN)",
+                "notes": "Uwagi"
+            }
+            st.dataframe(df_main[[c for c in col_names.keys() if c in df_main.columns]].rename(columns=col_names), use_container_width=True)
+
+            out = io.BytesIO()
+            with pd.ExcelWriter(out, engine='openpyxl') as wr:
+                df_main.to_excel(wr, index=False, sheet_name='Magazyn_Opon')
+            st.download_button(
+                "📥 Pobierz widoczny stan magazynu (.xlsx)",
+                data=out.getvalue(),
+                file_name=f"stan_magazynu_{date.today().strftime('%Y-%m-%d')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
     else:
-        st.info("Brak depozytów spełniających kryteria.")
+        st.info("Brak depozytów spełniających kryteria wyszukiwania lub filtra.")
 
 
 # ==========================================================
-# 4. PRZYJMIJ NOWY DEPOZYT (DLA ZALOGOWANYCH)
+# 4. PRZYJMIJ NOWY DEPOZYT (ZAPAMIĘTYWANIE KLIENTA + POKWITOWANIE 1/2 A4)
 # ==========================================================
 elif active_page == "intake" and st.session_state["authenticated"]:
-    st.header("➕ Przyjęcie Nowego Depozytu Opon")
-    with st.form("new_deposit"):
-        c1, c2 = st.columns(2)
-        c_name = c1.text_input("Imię i Nazwisko / Nazwa Klienta *")
-        c_phone = c2.text_input("Numer Telefonu *")
-        c_email = c1.text_input("Adres E-mail (opcjonalnie)")
-        c_plate = c2.text_input("Numer Rejestracyjny Pojazdu *").upper().strip()
+    st.markdown("""
+    <div class="module-divider-bar">
+        <span class="module-divider-title">➕ Przyjęcie Nowego Depozytu Opon</span>
+        <span class="module-divider-badge mod-badge-dep">Z pokwitowaniem 1/2 A4</span>
+    </div>
+    """, unsafe_allow_html=True)
 
-        c3, c4, c5 = st.columns(3)
-        t_size = c3.text_input("Rozmiar Opon *", placeholder="np. 205/55 R16")
-        t_brand = c4.text_input("Marka Opon", placeholder="np. Michelin, Dębica")
-        t_season = c5.selectbox("Sezon Opon", ["Zimowe", "Letnie", "Całoroczne"])
+    # Obsługa czyszczenia pól po pomyślnym zapisie (PRZED utworzeniem widgetów)
+    if st.session_state.get("intake_reset_pending"):
+        for k_clr in ("in_acronym", "in_phone", "in_address", "in_email", "in_plate", "in_size", "in_brand", "in_notes"):
+            st.session_state[k_clr] = ""
+        st.session_state["in_qty"] = 4
+        st.session_state["in_price"] = 140
+        st.session_state["in_date"] = date.today()
+        st.session_state["intake_client_picker"] = "➕ Nowy klient (wpisz dane poniżej)"
+        st.session_state["intake_last_client_sel"] = "➕ Nowy klient (wpisz dane poniżej)"
+        st.session_state["intake_last_plate_sel"] = ""
+        st.session_state["intake_reset_pending"] = False
 
-        c6, c7, c8 = st.columns(3)
-        t_rim = c6.selectbox("Felgi", ["Brak (same opony)", "Aluminiowe", "Stalowe"])
-        t_qty = c7.number_input("Liczba sztuk", min_value=1, max_value=8, value=4)
-        t_loc = c8.selectbox("Lokalizacja w Magazynie *", ["wiata", "Tdół", "Tgóra"])
+    # Jeśli właśnie utworzono depozyt — pokaż sukces + natychmiastowe pokwitowanie 1/2 A4
+    if st.session_state.get("last_created_deposit"):
+        created = st.session_state["last_created_deposit"]
+        c_code = get_deposit_code(created)
+        st.success(f"✅ Zapisano depozyt **#{c_code}** dla **{created.get('clientName')}** ({created.get('carLicensePlate')}) w lokalizacji **{created.get('location')}**! Klient został zapamiętany.")
 
-        c9, c10 = st.columns(2)
-        t_date = c9.date_input("Data przyjęcia", value=date.today())
-        t_price = c10.number_input("Cena przechowania (PLN)", value=140, step=10)
-        t_notes = st.text_area("Uwagi do depozytu")
+        b_nxt1, b_nxt2 = st.columns(2)
+        if b_nxt1.button("➕ Przyjmij kolejny depozyt", key="btn_new_after_receipt", type="primary", use_container_width=True):
+            st.session_state["last_created_deposit"] = None
+            st.rerun()
+        if b_nxt2.button("📊 Przejdź do Bazy Depozytów", key="btn_go_dash_after_receipt", use_container_width=True):
+            st.session_state["last_created_deposit"] = None
+            st.session_state["current_nav_page"] = "dashboard"
+            st.rerun()
 
-        if st.form_submit_button("💾 Zapisz Depozyt w Magazynie", type="primary"):
-            if not c_name or not c_phone or not c_plate or not t_size:
-                st.error("Wypełnij wymagane pola: Klient, Telefon, Rejestracja, Rozmiar.")
+        st.markdown("#### 🖨️ Pokwitowanie przyjęcia depozytu (1/2 kartki A4 • bez wartości)")
+        render_deposit_receipt(created, app_config.get("publicHeader", "Wulkanizacja Michał • Tel. 600 223 669"), key_suffix="new")
+        st.markdown("---")
+
+    # --- KROK 1: PODPOWIEDŹ ZAPAMIĘTANEGO KLIENTA ---
+    clients_sorted = sorted(db_data.get("clients", []), key=lambda x: str(x.get("acronym", "")).lower())
+    NEW_CLIENT_OPT = "➕ Nowy klient (wpisz dane poniżej)"
+    client_opt_map = {NEW_CLIENT_OPT: None}
+    for cli in clients_sorted:
+        acr = str(cli.get("acronym", "")).strip()
+        ph = str(cli.get("phone", "") or "").strip()
+        pls = ", ".join(cli.get("plates", [])[:4])
+        lbl_parts = [acr]
+        if ph:
+            lbl_parts.append(f"tel: {ph}")
+        if pls:
+            lbl_parts.append(f"auta: {pls}")
+        label = " | ".join(lbl_parts)
+        client_opt_map[label] = cli
+
+    # Obsługa szybkiego przejścia z Kartoteki Klientów
+    if st.session_state.get("intake_prefill_client_acronym"):
+        target_acr = st.session_state.pop("intake_prefill_client_acronym")
+        for lbl_k, cli_v in client_opt_map.items():
+            if cli_v and str(cli_v.get("acronym", "")).strip().lower() == target_acr.lower():
+                st.session_state["intake_client_picker"] = lbl_k
+                st.session_state["intake_last_client_sel"] = None  # wymuś załadowanie pól
+                break
+
+    # Inicjalizacja domyślnych kluczy pól przed pierwszym renderem
+    for k_def, v_def in [
+        ("in_acronym", ""), ("in_phone", ""), ("in_address", ""), ("in_email", ""),
+        ("in_plate", ""), ("in_size", ""), ("in_brand", ""), ("in_notes", ""),
+        ("in_qty", 4), ("in_price", 140), ("in_date", date.today()),
+        ("intake_last_client_sel", NEW_CLIENT_OPT), ("intake_last_plate_sel", "")
+    ]:
+        if k_def not in st.session_state:
+            st.session_state[k_def] = v_def
+
+    # Zabezpieczenie na wypadek zmiany etykiety klienta (np. po dopisaniu nowego auta)
+    if st.session_state.get("intake_client_picker") not in client_opt_map:
+        st.session_state["intake_client_picker"] = NEW_CLIENT_OPT
+
+    chosen_cli_label = st.selectbox(
+        "👤 Wybierz zapisanego klienta (podpowiedź wg Akronimu, Telefonu lub Nr Rej.):",
+        options=list(client_opt_map.keys()),
+        key="intake_client_picker"
+    )
+    selected_cli = client_opt_map.get(chosen_cli_label)
+
+    # Gdy zmienił się wybór klienta — automatycznie wypełnij jego dane
+    if chosen_cli_label != st.session_state.get("intake_last_client_sel"):
+        st.session_state["intake_last_client_sel"] = chosen_cli_label
+        if selected_cli:
+            st.session_state["in_acronym"] = str(selected_cli.get("acronym", ""))
+            st.session_state["in_phone"] = str(selected_cli.get("phone", "") or "")
+            st.session_state["in_address"] = str(selected_cli.get("address", "") or "")
+            st.session_state["in_email"] = str(selected_cli.get("email", "") or "")
+            cli_plates = selected_cli.get("plates", [])
+            first_pl = cli_plates[0] if cli_plates else ""
+            st.session_state["in_plate"] = first_pl
+            st.session_state["intake_last_plate_sel"] = first_pl
+            if cli_plates:
+                st.session_state["intake_plate_picker"] = first_pl
+        else:
+            st.session_state["in_acronym"] = ""
+            st.session_state["in_phone"] = ""
+            st.session_state["in_address"] = ""
+            st.session_state["in_email"] = ""
+            st.session_state["in_plate"] = ""
+            st.session_state["intake_last_plate_sel"] = ""
+
+    # Jeśli klient ma zapisane pojazdy — pozwól wybrać jeden z nich lub dodać kolejny nr rej.
+    if selected_cli and selected_cli.get("plates"):
+        ADD_NEW_PLATE_OPT = "➕ Wpisz nowy / inny numer rejestracyjny"
+        plate_choices = list(selected_cli.get("plates", [])) + [ADD_NEW_PLATE_OPT]
+        if st.session_state.get("intake_plate_picker") not in plate_choices:
+            st.session_state["intake_plate_picker"] = plate_choices[0]
+        picked_plate = st.selectbox(
+            f"🚗 Zapisane pojazdy klienta {selected_cli.get('acronym')} ({len(selected_cli.get('plates', []))} aut):",
+            options=plate_choices,
+            key="intake_plate_picker"
+        )
+        if picked_plate != st.session_state.get("intake_last_plate_sel"):
+            st.session_state["intake_last_plate_sel"] = picked_plate
+            if picked_plate == ADD_NEW_PLATE_OPT:
+                st.session_state["in_plate"] = ""
             else:
-                new_item = {
-                    "id": f"dep_{int(datetime.now().timestamp())}",
-                    "clientName": c_name.strip(),
-                    "clientPhone": c_phone.strip(),
-                    "clientEmail": c_email.strip(),
-                    "carLicensePlate": c_plate,
-                    "tireSize": t_size.strip(),
-                    "tireBrand": t_brand.strip(),
-                    "tireSeason": t_season,
-                    "tireRimType": t_rim,
-                    "quantity": int(t_qty),
-                    "location": t_loc,
-                    "depositDate": t_date.strftime("%Y-%m-%d"),
-                    "price": float(t_price),
-                    "notes": t_notes.strip(),
-                    "status": "active"
-                }
-                db_data["deposits"].insert(0, new_item)
-                save_db(db_data)
-                st.success(f"Przyjęto opony pojazdu {c_plate} do lokalizacji {t_loc}!")
-                st.balloons()
+                st.session_state["in_plate"] = picked_plate
+
+    # --- KROK 2: FORMULARZ DANYCH KLIENTA I OPON (REAKTYWNY, BEZ BLOKOWANIA ZAPISU) ---
+    st.markdown("##### 1️⃣ Dane Klienta i Pojazdu")
+    c1, c2 = st.columns(2)
+    c_name = c1.text_input("Akronim / Imię i Nazwisko / Nazwa Klienta *", key="in_acronym", placeholder="np. Jan Kowalski / Firma ABC")
+    c_plate = c2.text_input("Numer Rejestracyjny Pojazdu *", key="in_plate", placeholder="np. PRA 24WPL")
+
+    c3, c4, c5 = st.columns(3)
+    c_phone = c3.text_input("Numer Telefonu", key="in_phone", placeholder="np. 600 223 559")
+    c_address = c4.text_input("Adres (ulica, miasto)", key="in_address", placeholder="np. ul. Polna 12, Rawicz")
+    c_email = c5.text_input("Adres E-mail (opcjonalnie)", key="in_email", placeholder="np. klient@email.pl")
+
+    st.markdown("##### 2️⃣ Dane Opon i Lokalizacja w Magazynie")
+    t1, t2, t3 = st.columns(3)
+    t_size = t1.text_input("Rozmiar Opon (opcjonalnie)", key="in_size", placeholder="np. 205/55 R16")
+    t_brand = t2.text_input("Marka / Model Opon", key="in_brand", placeholder="np. Michelin, Dębica")
+    t_season = t3.selectbox("Sezon Opon", ["Zimowe", "Letnie", "Całoroczne"], key="in_season")
+
+    t4, t5, t6 = st.columns(3)
+    t_rim = t4.selectbox("Felgi", ["Brak (same opony)", "Aluminiowe", "Stalowe"], key="in_rim")
+    t_qty = t5.number_input("Liczba sztuk", min_value=1, max_value=12, key="in_qty")
+    t_loc = t6.selectbox("Lokalizacja w Magazynie *", ["wiata", "Tdół", "Tgóra"], key="in_loc")
+
+    t7, t8 = st.columns(2)
+    t_date = t7.date_input("Data przyjęcia", key="in_date")
+    t_price = t8.number_input("Cena przechowania (PLN — tylko wewnętrznie, bez druku na pokwitowaniu)", step=10, key="in_price")
+
+    t_notes = st.text_area("Uwagi do depozytu (widoczne na pokwitowaniu — np. bieżnik, kołpaki, uszkodzenia)", key="in_notes", height=70)
+
+    if st.button("💾 Zapisz Depozyt i Generuj Pokwitowanie (1/2 A4)", type="primary", use_container_width=True, key="btn_save_new_deposit"):
+        clean_name = str(c_name or "").strip()
+        clean_plate = normalize_plate(c_plate)
+        missing = []
+        if not clean_name:
+            missing.append("Akronim / Nazwa Klienta")
+        if not clean_plate:
+            missing.append("Numer Rejestracyjny Pojazdu")
+
+        if missing:
+            st.error(f"Uzupełnij wymagane pola: **{', '.join(missing)}**.")
+        else:
+            receipt_code = generate_deposit_code(db_data)
+            new_item = {
+                "id": f"dep_{int(datetime.now().timestamp())}",
+                "receiptNo": receipt_code,
+                "clientName": clean_name,
+                "clientPhone": str(c_phone or "").strip(),
+                "clientAddress": str(c_address or "").strip(),
+                "clientEmail": str(c_email or "").strip(),
+                "carLicensePlate": clean_plate,
+                "tireSize": str(t_size or "").strip(),
+                "tireBrand": str(t_brand or "").strip(),
+                "tireSeason": t_season,
+                "tireRimType": t_rim,
+                "quantity": int(t_qty),
+                "location": t_loc,
+                "depositDate": t_date.strftime("%Y-%m-%d"),
+                "price": float(t_price),
+                "notes": str(t_notes or "").strip(),
+                "status": "active"
+            }
+            db_data["deposits"].insert(0, new_item)
+            upsert_client(
+                db_data,
+                acronym=clean_name,
+                phone=new_item["clientPhone"],
+                address=new_item["clientAddress"],
+                email=new_item["clientEmail"],
+                plate=clean_plate
+            )
+            if save_db(db_data):
+                st.session_state["last_created_deposit"] = new_item
+                st.session_state["intake_reset_pending"] = True
+                st.rerun()
+            else:
+                st.error("Nie udało się zapisać pliku bazy danych (database.json). Sprawdź uprawnienia zapisu.")
 
 
 # ==========================================================
 # 5. ARCHIWUM WYDANYCH OPON (DLA ZALOGOWANYCH)
 # ==========================================================
 elif active_page == "archive" and st.session_state["authenticated"]:
-    st.header("📜 Archiwum Wydanych Depozytów")
     archive = db_data.get("archive", [])
+    st.markdown(f"""
+    <div class="module-divider-bar">
+        <span class="module-divider-title">📜 Archiwum Wydanych Depozytów</span>
+        <span class="module-divider-badge mod-badge-dep">Wydane: {len(archive)}</span>
+    </div>
+    """, unsafe_allow_html=True)
+
     if archive:
-        df_arch = pd.DataFrame(archive)
-        cols_arch = {
-            "carLicensePlate": "Nr Rejestracyjny",
-            "clientName": "Klient",
-            "clientPhone": "Telefon",
-            "tireBrand": "Marka",
-            "tireSize": "Rozmiar",
-            "location": "Była Lokalizacja",
-            "depositDate": "Data Przyjęcia",
-            "releaseDate": "Data Wydania"
-        }
-        st.dataframe(df_arch[[c for c in cols_arch.keys() if c in df_arch.columns]].rename(columns=cols_arch), use_container_width=True)
+        arch_q = st.text_input("🔍 Szukaj w archiwum (ID, rejestracja, klient, telefon, opony):", "", key="arch_search").lower().strip()
+        arch_filtered = []
+        for a in archive:
+            txt = f"{get_deposit_code(a)} {a.get('carLicensePlate','')} {a.get('clientName','')} {a.get('clientPhone','')} {a.get('tireSize','')} {a.get('tireBrand','')}".lower()
+            if arch_q in txt:
+                arch_filtered.append(a)
+
+        if arch_filtered:
+            for idx_a, a in enumerate(arch_filtered):
+                a_code = html_lib.escape(get_deposit_code(a))
+                a_plate = html_lib.escape(str(a.get("carLicensePlate", "—")))
+                a_cli = html_lib.escape(str(a.get("clientName", "—")))
+                a_ph = html_lib.escape(str(a.get("clientPhone", "") or "—"))
+                a_size = html_lib.escape(str(a.get("tireSize", "") or "—"))
+                a_brand = html_lib.escape(str(a.get("tireBrand", "") or "—"))
+                a_dep_d = html_lib.escape(str(a.get("depositDate", "—")))
+                a_rel_d = html_lib.escape(str(a.get("releaseDate", "—")))
+                a_loc = html_lib.escape(str(a.get("location", "—")))
+                st.markdown(f"""
+                <div class="dep-card" style="border-left-color:#64748b;">
+                    <div class="dep-card-header">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span class="dep-id-badge">#{a_code}</span>
+                            <span class="dep-plate-badge">🚗 {a_plate}</span>
+                            <strong style="color:#f8fafc;">👤 {a_cli}</strong>
+                        </div>
+                        <span class="dep-days-badge">Wydano: {a_rel_d} (przyjęto: {a_dep_d})</span>
+                    </div>
+                    <div class="dep-card-body">
+                        <span>📞 {a_ph}</span>
+                        <span>🛞 {a_size} • {a_brand}</span>
+                        <span>📍 Była lok.: {a_loc}</span>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+        else:
+            st.info("Brak archiwalnych wpisów pasujących do wyszukiwania.")
     else:
         st.info("Archiwum jest puste. Brak historii wydanych opon.")
+
+
+# ==========================================================
+# 5B. KARTOTEKA ZAPAMIĘTANYCH KLIENTÓW (W MODULE DEPOZYTÓW)
+# ==========================================================
+elif active_page == "clients" and st.session_state["authenticated"]:
+    clients = db_data.get("clients", [])
+    deposits = db_data.get("deposits", [])
+    st.markdown(f"""
+    <div class="module-divider-bar">
+        <span class="module-divider-title">👥 Kartoteka Klientów (Akronim, Telefon, Adres, Pojazdy)</span>
+        <span class="module-divider-badge mod-badge-dep">Zapisani: {len(clients)}</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    cli_q = st.text_input("🔍 Szukaj klienta (Akronim, Telefon, Adres, Nr Rejestracyjny):", "", key="cli_search_q").lower().strip()
+    cli_filtered = []
+    for c in sorted(clients, key=lambda x: str(x.get("acronym", "")).lower()):
+        txt = f"{c.get('acronym','')} {c.get('phone','')} {c.get('address','')} {c.get('email','')} {' '.join(c.get('plates',[]))}".lower()
+        if cli_q in txt:
+            cli_filtered.append(c)
+
+    if cli_filtered:
+        for idx_c, c in enumerate(cli_filtered):
+            acr = str(c.get("acronym", ""))
+            ph = str(c.get("phone", "") or "")
+            addr = str(c.get("address", "") or "")
+            em = str(c.get("email", "") or "")
+            pls = c.get("plates", [])
+            active_cnt = sum(1 for d in deposits if str(d.get("clientName", "")).strip().lower() == acr.lower())
+
+            plates_pills = " ".join([f'<span class="dep-plate-badge" style="font-size:11.5px; padding:1px 6px;">{html_lib.escape(p)}</span>' for p in pls]) or '<span style="color:#64748b;">Brak zapisanych aut</span>'
+            ph_html = f'<a href="tel:{html_lib.escape(ph)}" class="dep-phone-link">📞 {html_lib.escape(ph)}</a>' if ph else '<span style="color:#64748b;">Brak telefonu</span>'
+            addr_html = f'<span>🏠 {html_lib.escape(addr)}</span>' if addr else ""
+            em_html = f'<span>✉️ {html_lib.escape(em)}</span>' if em else ""
+
+            st.markdown(f"""
+            <div class="dep-card" style="border-left-color:#38bdf8;">
+                <div class="dep-card-header">
+                    <strong style="font-size:15px; color:#ffffff;">👤 {html_lib.escape(acr)}</strong>
+                    <span class="dep-loc-badge">📦 Aktywne depozyty: {active_cnt}</span>
+                </div>
+                <div class="dep-card-body" style="margin-bottom:6px;">
+                    <span>{ph_html}</span>
+                    {addr_html}
+                    {em_html}
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    <span style="font-size:11.5px; color:#94a3b8; font-weight:700;">Pojazdy:</span>
+                    {plates_pills}
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            cc1, cc2 = st.columns([1, 2])
+            if cc1.button(f"➕ Przyjmij depozyt dla {acr}", key=f"btn_cli_intake_{idx_c}", type="primary", use_container_width=True):
+                st.session_state["intake_prefill_client_acronym"] = acr
+                st.session_state["current_nav_page"] = "intake"
+                st.rerun()
+
+            with cc2.expander(f"✏️ Edytuj dane klienta ({acr})"):
+                ec_ph = st.text_input("Telefon:", value=ph, key=f"ed_c_ph_{idx_c}")
+                ec_ad = st.text_input("Adres:", value=addr, key=f"ed_c_ad_{idx_c}")
+                ec_em = st.text_input("E-mail:", value=em, key=f"ed_c_em_{idx_c}")
+                ec_pl = st.text_input("Numery rejestracyjne (oddzielone przecinkiem):", value=", ".join(pls), key=f"ed_c_pl_{idx_c}")
+                if st.button("💾 Zapisz zmiany klienta", key=f"btn_save_cli_{idx_c}", type="primary"):
+                    c["phone"] = ec_ph.strip()
+                    c["address"] = ec_ad.strip()
+                    c["email"] = ec_em.strip()
+                    parsed_pls = []
+                    for raw_p in ec_pl.split(","):
+                        np = normalize_plate(raw_p)
+                        if np and np not in parsed_pls:
+                            parsed_pls.append(np)
+                    c["plates"] = parsed_pls
+                    save_db(db_data)
+                    st.success(f"Zaktualizowano kartotekę klienta {acr}!")
+                    st.rerun()
+    else:
+        st.info("Brak klientów w kartotece. Klienci zapisują się automatycznie przy przyjmowaniu depozytu.")
 
 
 # ==========================================================
