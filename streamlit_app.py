@@ -69,32 +69,51 @@ st.markdown("""
         color: #94a3b8;
     }
 
-    /* Przyciski nawigacyjne w panelu bocznym */
+    /* Przyciski nawigacyjne w panelu bocznym (kompaktowe) */
     [data-testid="stSidebar"] button {
-        margin-bottom: 4px !important;
+        margin-bottom: 3px !important;
         text-align: center !important;
         justify-content: center !important;
-        font-size: 13.5px !important;
+        font-size: 12px !important;
         font-weight: 700 !important;
-        border-radius: 8px !important;
-        min-height: 42px !important;
-        padding: 4px 8px !important;
+        border-radius: 6px !important;
+        min-height: 31px !important;
+        padding: 2px 6px !important;
     }
 
     header[data-testid="stHeader"] {
         background: transparent !important;
     }
 
-    /* Przyciski standardowe */
+    /* Przyciski standardowe (nieco mniejsze i zgrabne) */
+    .stButton > button,
+    .stDownloadButton > button,
+    .stFormSubmitButton > button {
+        min-height: 32px !important;
+        height: auto !important;
+        padding: 3px 11px !important;
+        font-size: 12.5px !important;
+        border-radius: 6px !important;
+        line-height: 1.25 !important;
+    }
+    .stButton > button p,
+    .stDownloadButton > button p,
+    .stFormSubmitButton > button p {
+        font-size: 12.5px !important;
+        margin: 0 !important;
+        line-height: 1.25 !important;
+    }
+
     button[kind="primary"], button[data-testid="baseButton-primary"] {
         background: linear-gradient(135deg, #0284c7, #2563eb) !important;
         color: #ffffff !important;
         font-weight: 700 !important;
         border: 1px solid #38bdf8 !important;
-        border-radius: 8px !important;
-        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35) !important;
-        min-height: 40px !important;
-        transition: all 0.2s ease;
+        border-radius: 6px !important;
+        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3) !important;
+        min-height: 32px !important;
+        padding: 3px 11px !important;
+        transition: all 0.15s ease;
     }
     button[kind="primary"]:hover {
         background: linear-gradient(135deg, #0369a1, #1d4ed8) !important;
@@ -105,8 +124,9 @@ st.markdown("""
         background: #151d30 !important;
         color: #f8fafc !important;
         border: 1px solid #23314d !important;
-        border-radius: 8px !important;
-        min-height: 40px !important;
+        border-radius: 6px !important;
+        min-height: 32px !important;
+        padding: 3px 11px !important;
     }
     button[kind="secondary"]:hover {
         background: #1e293b !important;
@@ -637,8 +657,53 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- OBSŁUGA BAZY DANYCH I KONFIGURACJI ---
+def render_html(raw_html):
+    """Bezpiecznie renderuje HTML bez pustych linii i wcięć zamienianych przez Markdown w bloki kodu."""
+    cleaned = "\n".join(line.strip() for line in str(raw_html).splitlines() if line.strip())
+    st.markdown(cleaned, unsafe_allow_html=True)
+
 def normalize_plate(p):
     return re.sub(r'\s+', ' ', str(p or "").strip().upper())
+
+def compact_plate(p):
+    return re.sub(r'\s+', '', str(p or "").upper())
+
+def digits_only(s):
+    return re.sub(r'\D', '', str(s or ""))
+
+def find_matching_client(clients, acronym_in="", phone_in="", plate_in=""):
+    """Szuka klienta po telefonie, akronimie albo numerze rejestracyjnym."""
+    acr_q = str(acronym_in or "").strip().lower()
+    ph_q = digits_only(phone_in)
+    pl_q = compact_plate(plate_in)
+
+    # 1. Dokładne dopasowania (nr rej, telefon, pełny akronim)
+    for c in clients:
+        c_acr = str(c.get("acronym", "")).strip().lower()
+        c_ph = digits_only(c.get("phone", ""))
+        c_plates = [compact_plate(x) for x in c.get("plates", []) if x]
+
+        if pl_q and len(pl_q) >= 4 and pl_q in c_plates:
+            return c
+        if ph_q and len(ph_q) >= 7 and c_ph and (c_ph == ph_q or c_ph[-9:] == ph_q[-9:]):
+            return c
+        if acr_q and len(acr_q) >= 2 and c_acr == acr_q:
+            return c
+
+    # 2. Częściowe jednoznaczne dopasowania (gdy wpisano fragment min. 3-4 znaki)
+    for c in clients:
+        c_acr = str(c.get("acronym", "")).strip().lower()
+        c_ph = digits_only(c.get("phone", ""))
+        c_plates = [compact_plate(x) for x in c.get("plates", []) if x]
+
+        if pl_q and len(pl_q) >= 5 and any(pl_q in cp for cp in c_plates):
+            return c
+        if ph_q and len(ph_q) >= 6 and c_ph and ph_q in c_ph:
+            return c
+        if acr_q and len(acr_q) >= 3 and acr_q in c_acr:
+            return c
+
+    return None
 
 def sync_clients_from_records(data):
     """Uzupełnia kartotekę klientów z istniejących depozytów i archiwum (bez utraty zapisanych danych)."""
@@ -675,12 +740,12 @@ def sync_clients_from_records(data):
                 if email and not c.get("email"):
                     c["email"] = email
                 c.setdefault("plates", [])
-                if plate and plate not in c["plates"]:
+                if plate and compact_plate(plate) not in {compact_plate(x) for x in c["plates"]}:
                     c["plates"].append(plate)
     return data
 
-def upsert_client(data, acronym, phone="", address="", email="", plate=""):
-    """Zapisuje lub aktualizuje klienta w kartotece (zapamiętuje Akronim, Telefon, Adres, E-mail oraz wiele Nr Rej.)."""
+def upsert_client(data, acronym, phone="", address="", email="", plate="", add_plate=True):
+    """Zapisuje lub aktualizuje klienta w kartotece (z opcjonalnym dopisaniem nowego Nr Rej.)."""
     acr = str(acronym or "").strip()
     if not acr:
         return
@@ -700,15 +765,17 @@ def upsert_client(data, acronym, phone="", address="", email="", plate=""):
         if email_c:
             existing["email"] = email_c
         existing.setdefault("plates", [])
-        if plate_c and plate_c not in existing["plates"]:
-            existing["plates"].append(plate_c)
+        if add_plate and plate_c:
+            known_compact = {compact_plate(x) for x in existing["plates"]}
+            if compact_plate(plate_c) not in known_compact:
+                existing["plates"].append(plate_c)
     else:
         clients.append({
             "acronym": acr,
             "phone": phone_c,
             "address": addr_c,
             "email": email_c,
-            "plates": [plate_c] if plate_c else []
+            "plates": [plate_c] if (add_plate and plate_c) else []
         })
 
 def get_deposit_code(dep):
@@ -717,29 +784,31 @@ def get_deposit_code(dep):
         return str(dep["receiptNo"]).strip()
     raw_id = str(dep.get("id", "")).strip()
     if not raw_id:
-        return "DEP-000"
+        return "D-26-1000"
     if len(raw_id) <= 12:
         return raw_id.upper()
     return f"DEP-{raw_id[:6].upper()}"
 
 def generate_deposit_code(data):
-    """Generuje kolejny krótki unikalny identyfikator pokwitowania np. D-26-0004."""
+    """Generuje kolejny identyfikator pokwitowania od 1000 w górę co 1: D-26-1000, D-26-1001..."""
     yr = date.today().strftime("%y")
+    prefix = f"D-{yr}-"
     all_recs = data.get("deposits", []) + data.get("archive", [])
     existing_codes = {get_deposit_code(r).upper() for r in all_recs}
-    max_num = len(all_recs)
+    max_num = 999
     for code in existing_codes:
-        m = re.search(r'(\d+)$', code)
-        if m:
-            try:
-                val = int(m.group(1))
-                if val < 999999:
-                    max_num = max(max_num, val)
-            except Exception:
-                pass
+        if code.startswith(prefix.upper()):
+            m = re.search(r'(\d+)$', code)
+            if m:
+                try:
+                    val = int(m.group(1))
+                    if 1000 <= val < 999999:
+                        max_num = max(max_num, val)
+                except Exception:
+                    pass
     next_num = max_num + 1
     while True:
-        cand = f"D-{yr}-{next_num:04d}"
+        cand = f"D-{yr}-{next_num}"
         if cand.upper() not in existing_codes:
             return cand
         next_num += 1
@@ -2403,12 +2472,12 @@ elif active_page == "dashboard" and st.session_state["authenticated"]:
     aging = [d for d in deposits if calculate_days(d.get("depositDate", "")) >= 180]
     count_aging = len(aging)
 
-    st.markdown(f"""
+    render_html(f"""
     <div class="module-divider-bar">
         <span class="module-divider-title">📦 Magazyn i Baza Depozytów Opon</span>
         <span class="module-divider-badge mod-badge-dep">Aktywne: {count_all}</span>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
     # AKTYWNE PRZYCISKI DASHBOARDU — KLIKNIĘCIE FILTRUJE LISTĘ PONIŻEJ
     cur_f = st.session_state.get("dep_loc_filter", "Wszystkie")
@@ -2435,7 +2504,7 @@ elif active_page == "dashboard" and st.session_state["authenticated"]:
         "🔍 Wyszukaj (ID pokwitowania, rejestracja, akronim/klient, telefon, adres, rozmiar):",
         "",
         key="dep_search_input",
-        placeholder="np. D-26-0004, PRA24WPL, Bartek, 600..."
+        placeholder="np. D-26-1000, PRA24WPL, Bartek, 600..."
     ).lower().strip()
     view_mode = c_view.radio("Widok:", ["📱 Karty", "📋 Tabela"], horizontal=True, key="dep_view_mode")
 
@@ -2533,7 +2602,7 @@ elif active_page == "dashboard" and st.session_state["authenticated"]:
                 addr_html = f'<span>🏠 {addr_esc}</span>' if addr_raw else ""
                 notes_html = f'<div class="dep-notes-row">📝 Uwagi: {notes_esc}</div>' if notes_raw else ""
 
-                st.markdown(f"""
+                render_html(f"""
                 <div class="dep-card {'dep-aging' if is_old else ''}">
                     <div class="dep-card-header">
                         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -2555,24 +2624,24 @@ elif active_page == "dashboard" and st.session_state["authenticated"]:
                     </div>
                     {notes_html}
                 </div>
-                """, unsafe_allow_html=True)
+                """)
 
-                # Przyciski akcji bezpośrednio przy rekordzie
-                ac1, ac2 = st.columns([1, 1])
+                # Kompaktowe przyciski akcji bezpośrednio przy rekordzie
+                ac1, ac2, _ = st.columns([1.3, 1.3, 3.4])
                 if ac1.button(f"🖨️ Pokwitowanie #{get_deposit_code(d)}", key=f"btn_rec_{dep_id}_{idx_d}", use_container_width=True):
                     st.session_state["dep_receipt_id"] = dep_id
                     st.session_state["dep_confirm_release_id"] = None
                     st.rerun()
 
-                if ac2.button(f"✅ Wydaj opony ({d.get('carLicensePlate', '')})", key=f"btn_rel_{dep_id}_{idx_d}", use_container_width=True, type="primary"):
+                if ac2.button(f"✅ Wydaj ({d.get('carLicensePlate', '')})", key=f"btn_rel_{dep_id}_{idx_d}", use_container_width=True, type="primary"):
                     st.session_state["dep_confirm_release_id"] = dep_id
                     st.rerun()
 
                 # Bezpieczne potwierdzenie wydania przy wybranym rekordzie
                 if st.session_state.get("dep_confirm_release_id") == dep_id:
-                    st.warning(f"⚠️ Czy na pewno wydać depozyt **#{get_deposit_code(d)}** dla **{d.get('clientName')}** ({d.get('carLicensePlate')}) i przenieść do archiwum?")
-                    cf1, cf2 = st.columns(2)
-                    if cf1.button("✓ TAK, potwierdzam wydanie", key=f"btn_rel_yes_{dep_id}_{idx_d}", type="primary", use_container_width=True):
+                    st.warning(f"⚠️ Wydać depozyt **#{get_deposit_code(d)}** dla **{d.get('clientName')}** ({d.get('carLicensePlate')})?")
+                    cf1, cf2, _ = st.columns([1.3, 1.0, 3.7])
+                    if cf1.button("✓ TAK, wydaj", key=f"btn_rel_yes_{dep_id}_{idx_d}", type="primary", use_container_width=True):
                         d["status"] = "released"
                         d["releaseDate"] = date.today().strftime("%Y-%m-%d")
                         d["daysStored"] = days_val
@@ -2618,47 +2687,130 @@ elif active_page == "dashboard" and st.session_state["authenticated"]:
                 "📥 Pobierz widoczny stan magazynu (.xlsx)",
                 data=out.getvalue(),
                 file_name=f"stan_magazynu_{date.today().strftime('%Y-%m-%d')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
     else:
         st.info("Brak depozytów spełniających kryteria wyszukiwania lub filtra.")
 
 
 # ==========================================================
-# 4. PRZYJMIJ NOWY DEPOZYT (ZAPAMIĘTYWANIE KLIENTA + POKWITOWANIE 1/2 A4)
+# 4. PRZYJMIJ NOWY DEPOZYT (ROZPOZNAWANIE KLIENTA POPUP + POKWITOWANIE 1/2 A4)
 # ==========================================================
 elif active_page == "intake" and st.session_state["authenticated"]:
-    st.markdown("""
+    render_html("""
     <div class="module-divider-bar">
         <span class="module-divider-title">➕ Przyjęcie Nowego Depozytu Opon</span>
         <span class="module-divider-badge mod-badge-dep">Z pokwitowaniem 1/2 A4</span>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
-    # Obsługa czyszczenia pól po pomyślnym zapisie (PRZED utworzeniem widgetów)
+    # Inicjalizacja stanów pomocniczych formularza
+    for k_def, v_def in [
+        ("in_acronym", ""), ("in_phone", ""), ("in_address", ""), ("in_email", ""),
+        ("in_plate", ""), ("in_size", ""), ("in_brand", ""), ("in_notes", ""),
+        ("in_qty", 4), ("in_price", 140), ("in_date", date.today()),
+        ("matched_client_acronym", None),
+        ("dismissed_client_sigs", []),
+        ("plate_decisions", {}),
+        ("pending_client_fill", None),
+        ("pending_set_plate", None),
+        ("pending_save_deposit_payload", None)
+    ]:
+        if k_def not in st.session_state:
+            st.session_state[k_def] = v_def
+
+    # 1. Obsługa czyszczenia pól po zapisie lub ręcznym resecie (PRZED widgetami)
     if st.session_state.get("intake_reset_pending"):
         for k_clr in ("in_acronym", "in_phone", "in_address", "in_email", "in_plate", "in_size", "in_brand", "in_notes"):
             st.session_state[k_clr] = ""
         st.session_state["in_qty"] = 4
         st.session_state["in_price"] = 140
         st.session_state["in_date"] = date.today()
-        st.session_state["intake_client_picker"] = "➕ Nowy klient (wpisz dane poniżej)"
-        st.session_state["intake_last_client_sel"] = "➕ Nowy klient (wpisz dane poniżej)"
-        st.session_state["intake_last_plate_sel"] = ""
+        st.session_state["matched_client_acronym"] = None
+        st.session_state["dismissed_client_sigs"] = []
+        st.session_state["plate_decisions"] = {}
+        st.session_state["pending_client_fill"] = None
+        st.session_state["pending_set_plate"] = None
+        st.session_state["pending_save_deposit_payload"] = None
         st.session_state["intake_reset_pending"] = False
+
+    # 2. Obsługa przejścia z zakładki Klienci (PRZED widgetami)
+    if st.session_state.get("intake_prefill_client_acronym"):
+        target_acr = st.session_state.pop("intake_prefill_client_acronym")
+        cli_found = next((c for c in db_data.get("clients", []) if str(c.get("acronym", "")).strip().lower() == target_acr.lower()), None)
+        if cli_found:
+            st.session_state["matched_client_acronym"] = str(cli_found.get("acronym", ""))
+            st.session_state["in_acronym"] = str(cli_found.get("acronym", ""))
+            st.session_state["in_phone"] = str(cli_found.get("phone", "") or "")
+            st.session_state["in_address"] = str(cli_found.get("address", "") or "")
+            st.session_state["in_email"] = str(cli_found.get("email", "") or "")
+            pls_f = cli_found.get("plates", [])
+            st.session_state["in_plate"] = pls_f[0] if pls_f else ""
+
+    # 3. Obsługa wypełnienia pól po kliknięciu "Tak" w popupie klienta (PRZED widgetami)
+    if st.session_state.get("pending_client_fill"):
+        fill_data = st.session_state.pop("pending_client_fill")
+        st.session_state["in_acronym"] = fill_data.get("acronym", "")
+        st.session_state["in_phone"] = fill_data.get("phone", "")
+        st.session_state["in_address"] = fill_data.get("address", "")
+        st.session_state["in_email"] = fill_data.get("email", "")
+        if fill_data.get("plate"):
+            st.session_state["in_plate"] = fill_data["plate"]
+
+    # 4. Obsługa szybkiego przełączenia auta klienta pigułką (PRZED widgetami)
+    if st.session_state.get("pending_set_plate") is not None:
+        st.session_state["in_plate"] = st.session_state.pop("pending_set_plate")
+
+    # Funkcja zapisująca depozyt do bazy
+    def _commit_new_deposit(payload, add_plate_to_client=True):
+        receipt_code = generate_deposit_code(db_data)
+        new_item = {
+            "id": f"dep_{int(datetime.now().timestamp())}",
+            "receiptNo": receipt_code,
+            "clientName": payload["clientName"],
+            "clientPhone": payload["clientPhone"],
+            "clientAddress": payload["clientAddress"],
+            "clientEmail": payload["clientEmail"],
+            "carLicensePlate": payload["carLicensePlate"],
+            "tireSize": payload["tireSize"],
+            "tireBrand": payload["tireBrand"],
+            "tireSeason": payload["tireSeason"],
+            "tireRimType": payload["tireRimType"],
+            "quantity": payload["quantity"],
+            "location": payload["location"],
+            "depositDate": payload["depositDate"],
+            "price": payload["price"],
+            "notes": payload["notes"],
+            "status": "active"
+        }
+        db_data["deposits"].insert(0, new_item)
+        upsert_client(
+            db_data,
+            acronym=payload["clientName"],
+            phone=payload["clientPhone"],
+            address=payload["clientAddress"],
+            email=payload["clientEmail"],
+            plate=payload["carLicensePlate"],
+            add_plate=add_plate_to_client
+        )
+        if save_db(db_data):
+            st.session_state["last_created_deposit"] = new_item
+            st.session_state["intake_reset_pending"] = True
+            st.rerun()
+        else:
+            st.error("Nie udało się zapisać pliku bazy danych (database.json).")
 
     # Jeśli właśnie utworzono depozyt — pokaż sukces + natychmiastowe pokwitowanie 1/2 A4
     if st.session_state.get("last_created_deposit"):
         created = st.session_state["last_created_deposit"]
         c_code = get_deposit_code(created)
-        st.success(f"✅ Zapisano depozyt **#{c_code}** dla **{created.get('clientName')}** ({created.get('carLicensePlate')}) w lokalizacji **{created.get('location')}**! Klient został zapamiętany.")
+        st.success(f"✅ Zapisano depozyt **#{c_code}** dla **{created.get('clientName')}** ({created.get('carLicensePlate')}) w lokalizacji **{created.get('location')}**!")
 
-        b_nxt1, b_nxt2 = st.columns(2)
-        if b_nxt1.button("➕ Przyjmij kolejny depozyt", key="btn_new_after_receipt", type="primary", use_container_width=True):
+        b_nxt1, b_nxt2, _ = st.columns([1.4, 1.4, 3.2])
+        if b_nxt1.button("➕ Kolejny depozyt", key="btn_new_after_receipt", type="primary", use_container_width=True):
             st.session_state["last_created_deposit"] = None
             st.rerun()
-        if b_nxt2.button("📊 Przejdź do Bazy Depozytów", key="btn_go_dash_after_receipt", use_container_width=True):
+        if b_nxt2.button("📊 Baza Depozytów", key="btn_go_dash_after_receipt", use_container_width=True):
             st.session_state["last_created_deposit"] = None
             st.session_state["current_nav_page"] = "dashboard"
             st.rerun()
@@ -2667,96 +2819,30 @@ elif active_page == "intake" and st.session_state["authenticated"]:
         render_deposit_receipt(created, app_config.get("publicHeader", "Wulkanizacja Michał • Tel. 600 223 669"), key_suffix="new")
         st.markdown("---")
 
-    # --- KROK 1: PODPOWIEDŹ ZAPAMIĘTANEGO KLIENTA ---
-    clients_sorted = sorted(db_data.get("clients", []), key=lambda x: str(x.get("acronym", "")).lower())
-    NEW_CLIENT_OPT = "➕ Nowy klient (wpisz dane poniżej)"
-    client_opt_map = {NEW_CLIENT_OPT: None}
-    for cli in clients_sorted:
-        acr = str(cli.get("acronym", "")).strip()
-        ph = str(cli.get("phone", "") or "").strip()
-        pls = ", ".join(cli.get("plates", [])[:4])
-        lbl_parts = [acr]
-        if ph:
-            lbl_parts.append(f"tel: {ph}")
-        if pls:
-            lbl_parts.append(f"auta: {pls}")
-        label = " | ".join(lbl_parts)
-        client_opt_map[label] = cli
+    # --- FORMULARZ DANYCH KLIENTA I OPON ---
+    hdr_c1, hdr_c2 = st.columns([4, 1])
+    hdr_c1.markdown("##### 1️⃣ Dane Klienta i Pojazdu *(wpisz telefon, akronim lub nr rej. — system sam rozpozna klienta)*")
+    if st.session_state.get("matched_client_acronym") or st.session_state.get("in_acronym") or st.session_state.get("in_phone") or st.session_state.get("in_plate"):
+        if hdr_c2.button("🔄 Wyczyść klienta", key="btn_reset_cli_fields", use_container_width=True):
+            for k_clr in ("in_acronym", "in_phone", "in_address", "in_email", "in_plate"):
+                st.session_state[k_clr] = ""
+            st.session_state["matched_client_acronym"] = None
+            st.session_state["dismissed_client_sigs"] = []
+            st.rerun()
 
-    # Obsługa szybkiego przejścia z Kartoteki Klientów
-    if st.session_state.get("intake_prefill_client_acronym"):
-        target_acr = st.session_state.pop("intake_prefill_client_acronym")
-        for lbl_k, cli_v in client_opt_map.items():
-            if cli_v and str(cli_v.get("acronym", "")).strip().lower() == target_acr.lower():
-                st.session_state["intake_client_picker"] = lbl_k
-                st.session_state["intake_last_client_sel"] = None  # wymuś załadowanie pól
-                break
+    if st.session_state.get("matched_client_acronym"):
+        matched_obj = next((c for c in db_data.get("clients", []) if str(c.get("acronym", "")).strip().lower() == str(st.session_state["matched_client_acronym"]).strip().lower()), None)
+        if matched_obj and len(matched_obj.get("plates", [])) > 1:
+            p_cols = st.columns(min(6, len(matched_obj["plates"]) + 1))
+            p_cols[0].caption(f"🚗 Auta klienta **{matched_obj['acronym']}**:")
+            for idx_pl, kn_pl in enumerate(matched_obj["plates"][:5]):
+                is_cur_pl = compact_plate(st.session_state.get("in_plate", "")) == compact_plate(kn_pl)
+                if p_cols[idx_pl + 1].button(kn_pl, key=f"pill_pl_{idx_pl}_{kn_pl}", type="primary" if is_cur_pl else "secondary", use_container_width=True):
+                    st.session_state["pending_set_plate"] = kn_pl
+                    st.rerun()
 
-    # Inicjalizacja domyślnych kluczy pól przed pierwszym renderem
-    for k_def, v_def in [
-        ("in_acronym", ""), ("in_phone", ""), ("in_address", ""), ("in_email", ""),
-        ("in_plate", ""), ("in_size", ""), ("in_brand", ""), ("in_notes", ""),
-        ("in_qty", 4), ("in_price", 140), ("in_date", date.today()),
-        ("intake_last_client_sel", NEW_CLIENT_OPT), ("intake_last_plate_sel", "")
-    ]:
-        if k_def not in st.session_state:
-            st.session_state[k_def] = v_def
-
-    # Zabezpieczenie na wypadek zmiany etykiety klienta (np. po dopisaniu nowego auta)
-    if st.session_state.get("intake_client_picker") not in client_opt_map:
-        st.session_state["intake_client_picker"] = NEW_CLIENT_OPT
-
-    chosen_cli_label = st.selectbox(
-        "👤 Wybierz zapisanego klienta (podpowiedź wg Akronimu, Telefonu lub Nr Rej.):",
-        options=list(client_opt_map.keys()),
-        key="intake_client_picker"
-    )
-    selected_cli = client_opt_map.get(chosen_cli_label)
-
-    # Gdy zmienił się wybór klienta — automatycznie wypełnij jego dane
-    if chosen_cli_label != st.session_state.get("intake_last_client_sel"):
-        st.session_state["intake_last_client_sel"] = chosen_cli_label
-        if selected_cli:
-            st.session_state["in_acronym"] = str(selected_cli.get("acronym", ""))
-            st.session_state["in_phone"] = str(selected_cli.get("phone", "") or "")
-            st.session_state["in_address"] = str(selected_cli.get("address", "") or "")
-            st.session_state["in_email"] = str(selected_cli.get("email", "") or "")
-            cli_plates = selected_cli.get("plates", [])
-            first_pl = cli_plates[0] if cli_plates else ""
-            st.session_state["in_plate"] = first_pl
-            st.session_state["intake_last_plate_sel"] = first_pl
-            if cli_plates:
-                st.session_state["intake_plate_picker"] = first_pl
-        else:
-            st.session_state["in_acronym"] = ""
-            st.session_state["in_phone"] = ""
-            st.session_state["in_address"] = ""
-            st.session_state["in_email"] = ""
-            st.session_state["in_plate"] = ""
-            st.session_state["intake_last_plate_sel"] = ""
-
-    # Jeśli klient ma zapisane pojazdy — pozwól wybrać jeden z nich lub dodać kolejny nr rej.
-    if selected_cli and selected_cli.get("plates"):
-        ADD_NEW_PLATE_OPT = "➕ Wpisz nowy / inny numer rejestracyjny"
-        plate_choices = list(selected_cli.get("plates", [])) + [ADD_NEW_PLATE_OPT]
-        if st.session_state.get("intake_plate_picker") not in plate_choices:
-            st.session_state["intake_plate_picker"] = plate_choices[0]
-        picked_plate = st.selectbox(
-            f"🚗 Zapisane pojazdy klienta {selected_cli.get('acronym')} ({len(selected_cli.get('plates', []))} aut):",
-            options=plate_choices,
-            key="intake_plate_picker"
-        )
-        if picked_plate != st.session_state.get("intake_last_plate_sel"):
-            st.session_state["intake_last_plate_sel"] = picked_plate
-            if picked_plate == ADD_NEW_PLATE_OPT:
-                st.session_state["in_plate"] = ""
-            else:
-                st.session_state["in_plate"] = picked_plate
-
-    # --- KROK 2: FORMULARZ DANYCH KLIENTA I OPON (REAKTYWNY, BEZ BLOKOWANIA ZAPISU) ---
-    st.markdown("##### 1️⃣ Dane Klienta i Pojazdu")
     c1, c2 = st.columns(2)
-    c_name = c1.text_input("Akronim / Imię i Nazwisko / Nazwa Klienta *", key="in_acronym", placeholder="np. Jan Kowalski / Firma ABC")
+    c_name = c1.text_input("Akronim / Imię i Nazwisko / Nazwa Klienta *", key="in_acronym", placeholder="np. Bartek / Jan Kowalski")
     c_plate = c2.text_input("Numer Rejestracyjny Pojazdu *", key="in_plate", placeholder="np. PRA 24WPL")
 
     c3, c4, c5 = st.columns(3)
@@ -2779,29 +2865,39 @@ elif active_page == "intake" and st.session_state["authenticated"]:
     t_date = t7.date_input("Data przyjęcia", key="in_date")
     t_price = t8.number_input("Cena przechowania (PLN — tylko wewnętrznie, bez druku na pokwitowaniu)", step=10, key="in_price")
 
-    t_notes = st.text_area("Uwagi do depozytu (widoczne na pokwitowaniu — np. bieżnik, kołpaki, uszkodzenia)", key="in_notes", height=70)
+    t_notes = st.text_area("Uwagi do depozytu (widoczne na pokwitowaniu — np. bieżnik, kołpaki, uszkodzenia)", key="in_notes", height=65)
 
-    if st.button("💾 Zapisz Depozyt i Generuj Pokwitowanie (1/2 A4)", type="primary", use_container_width=True, key="btn_save_new_deposit"):
-        clean_name = str(c_name or "").strip()
-        clean_plate = normalize_plate(c_plate)
+    # --- LOGIKA ROZPOZNAWANIA KLIENTA I NOWEGO NR REJESTRACYJNEGO (POPUPY MODALNE) ---
+    dialog_decorator = getattr(st, "dialog", getattr(st, "experimental_dialog", None))
+    clients_all = db_data.get("clients", [])
+    clean_name_cur = str(c_name or "").strip()
+    clean_plate_cur = normalize_plate(c_plate)
+
+    # Sprawdź, czy mamy już powiązanego klienta lub klienta o identycznym akronimie
+    active_cli_obj = None
+    if st.session_state.get("matched_client_acronym"):
+        active_cli_obj = next((c for c in clients_all if str(c.get("acronym", "")).strip().lower() == str(st.session_state["matched_client_acronym"]).strip().lower()), None)
+    elif clean_name_cur:
+        active_cli_obj = next((c for c in clients_all if str(c.get("acronym", "")).strip().lower() == clean_name_cur.lower()), None)
+
+    save_btn_col, _ = st.columns([2, 3])
+    save_clicked = save_btn_col.button("💾 Zapisz Depozyt i Generuj Pokwitowanie", type="primary", use_container_width=True, key="btn_save_new_deposit")
+
+    if save_clicked:
         missing = []
-        if not clean_name:
+        if not clean_name_cur:
             missing.append("Akronim / Nazwa Klienta")
-        if not clean_plate:
+        if not clean_plate_cur:
             missing.append("Numer Rejestracyjny Pojazdu")
-
         if missing:
             st.error(f"Uzupełnij wymagane pola: **{', '.join(missing)}**.")
         else:
-            receipt_code = generate_deposit_code(db_data)
-            new_item = {
-                "id": f"dep_{int(datetime.now().timestamp())}",
-                "receiptNo": receipt_code,
-                "clientName": clean_name,
+            payload = {
+                "clientName": clean_name_cur,
                 "clientPhone": str(c_phone or "").strip(),
                 "clientAddress": str(c_address or "").strip(),
                 "clientEmail": str(c_email or "").strip(),
-                "carLicensePlate": clean_plate,
+                "carLicensePlate": clean_plate_cur,
                 "tireSize": str(t_size or "").strip(),
                 "tireBrand": str(t_brand or "").strip(),
                 "tireSeason": t_season,
@@ -2810,24 +2906,117 @@ elif active_page == "intake" and st.session_state["authenticated"]:
                 "location": t_loc,
                 "depositDate": t_date.strftime("%Y-%m-%d"),
                 "price": float(t_price),
-                "notes": str(t_notes or "").strip(),
-                "status": "active"
+                "notes": str(t_notes or "").strip()
             }
-            db_data["deposits"].insert(0, new_item)
-            upsert_client(
-                db_data,
-                acronym=clean_name,
-                phone=new_item["clientPhone"],
-                address=new_item["clientAddress"],
-                email=new_item["clientEmail"],
-                plate=clean_plate
-            )
-            if save_db(db_data):
-                st.session_state["last_created_deposit"] = new_item
-                st.session_state["intake_reset_pending"] = True
-                st.rerun()
+            # Sprawdź, czy to istniejący klient z NOWYM numerem rejestracyjnym bez podjętej jeszcze decyzji
+            if active_cli_obj:
+                known_pls = {compact_plate(x) for x in active_cli_obj.get("plates", []) if x}
+                dec_key = f"{active_cli_obj['acronym'].strip().lower()}|{compact_plate(clean_plate_cur)}"
+                if compact_plate(clean_plate_cur) not in known_pls and dec_key not in st.session_state["plate_decisions"]:
+                    st.session_state["pending_save_deposit_payload"] = payload
+                else:
+                    should_add_pl = st.session_state["plate_decisions"].get(dec_key, "add") == "add"
+                    _commit_new_deposit(payload, add_plate_to_client=should_add_pl)
             else:
-                st.error("Nie udało się zapisać pliku bazy danych (database.json). Sprawdź uprawnienia zapisu.")
+                _commit_new_deposit(payload, add_plate_to_client=True)
+
+    # POPUP 1: Rozpoznano klienta po telefonie, akronimie lub nr rejestracyjnym -> "Czy to ten klient?"
+    cand_cli = None
+    cand_sig = ""
+    if st.session_state.get("matched_client_acronym") is None and not st.session_state.get("pending_save_deposit_payload"):
+        cand_cli = find_matching_client(clients_all, clean_name_cur, c_phone, clean_plate_cur)
+        if cand_cli:
+            cand_sig = f"{str(cand_cli.get('acronym','')).lower()}|{clean_name_cur.lower()}|{digits_only(c_phone)}|{compact_plate(clean_plate_cur)}"
+            if cand_sig in st.session_state.get("dismissed_client_sigs", []):
+                cand_cli = None
+
+    # POPUP 2: Wpisano nowy nr rejestracyjny dla rozpoznanego klienta -> "Czy dodać?"
+    ask_new_plate_cli = None
+    ask_plate_dec_key = ""
+    if not cand_cli and active_cli_obj and len(compact_plate(clean_plate_cur)) >= 4:
+        known_pls_compact = {compact_plate(x) for x in active_cli_obj.get("plates", []) if x}
+        if compact_plate(clean_plate_cur) not in known_pls_compact:
+            ask_plate_dec_key = f"{active_cli_obj['acronym'].strip().lower()}|{compact_plate(clean_plate_cur)}"
+            if ask_plate_dec_key not in st.session_state["plate_decisions"]:
+                ask_new_plate_cli = active_cli_obj
+
+    if cand_cli and dialog_decorator:
+        @dialog_decorator("👤 Znaleziono klienta w bazie — czy to ten klient?")
+        def _show_client_match_popup(cli_data, sig_str, typed_plate):
+            acr_v = str(cli_data.get("acronym", ""))
+            ph_v = str(cli_data.get("phone", "") or "—")
+            ad_v = str(cli_data.get("address", "") or "—")
+            em_v = str(cli_data.get("email", "") or "—")
+            pls_v = cli_data.get("plates", [])
+
+            st.markdown(f"**Klient / Akronim:** `{acr_v}`")
+            st.markdown(f"**Telefon:** `{ph_v}` | **Adres:** `{ad_v}`")
+            if em_v != "—":
+                st.caption(f"E-mail: {em_v}")
+
+            chosen_pl = typed_plate
+            typed_comp = compact_plate(typed_plate)
+            known_comp = [compact_plate(x) for x in pls_v]
+
+            if pls_v:
+                if typed_comp and typed_comp not in known_comp:
+                    st.info(f"Zapisane auta klienta: **{', '.join(pls_v)}**. Wpisano nowy nr: **{typed_plate}**.")
+                    chosen_pl = typed_plate
+                elif len(pls_v) > 1:
+                    def_idx = known_comp.index(typed_comp) if typed_comp in known_comp else 0
+                    chosen_pl = st.radio("Wybierz pojazd klienta:", options=pls_v, index=def_idx, horizontal=True)
+                else:
+                    st.markdown(f"**Zapisany pojazd:** `{pls_v[0]}`")
+                    chosen_pl = pls_v[0]
+
+            b_yes, b_no = st.columns(2)
+            if b_yes.button("✅ Tak, wypełnij pola", type="primary", use_container_width=True):
+                st.session_state["matched_client_acronym"] = acr_v
+                st.session_state["pending_client_fill"] = {
+                    "acronym": acr_v,
+                    "phone": str(cli_data.get("phone", "") or ""),
+                    "address": str(cli_data.get("address", "") or ""),
+                    "email": str(cli_data.get("email", "") or ""),
+                    "plate": chosen_pl
+                }
+                st.rerun()
+            if b_no.button("✕ Nie (inny klient)", use_container_width=True):
+                st.session_state["dismissed_client_sigs"].append(sig_str)
+                st.rerun()
+
+        _show_client_match_popup(cand_cli, cand_sig, clean_plate_cur)
+
+    elif ask_new_plate_cli and dialog_decorator:
+        @dialog_decorator("🚗 Nowy numer rejestracyjny — czy dodać?")
+        def _show_add_plate_popup(cli_data, new_pl, dec_k):
+            acr_v = str(cli_data.get("acronym", ""))
+            existing_pls = ", ".join(cli_data.get("plates", [])) or "brak"
+            st.markdown(f"Klient **{acr_v}** ma dotychczas zapisane pojazdy: `{existing_pls}`.")
+            st.markdown(f"Wpisano nowy numer rejestracyjny: **`{new_pl}`**.")
+            st.write("Czy dopisać ten numer rejestracyjny na stałe do kartoteki tego klienta?")
+
+            p_yes, p_no = st.columns(2)
+            if p_yes.button("✅ Tak, dodaj do klienta", type="primary", use_container_width=True):
+                cli_data.setdefault("plates", [])
+                if compact_plate(new_pl) not in {compact_plate(x) for x in cli_data["plates"]}:
+                    cli_data["plates"].append(new_pl)
+                    save_db(db_data)
+                st.session_state["plate_decisions"][dec_k] = "add"
+                pending_payload = st.session_state.pop("pending_save_deposit_payload", None)
+                if pending_payload:
+                    _commit_new_deposit(pending_payload, add_plate_to_client=True)
+                else:
+                    st.rerun()
+
+            if p_no.button("✕ Nie dodawaj", use_container_width=True):
+                st.session_state["plate_decisions"][dec_k] = "skip"
+                pending_payload = st.session_state.pop("pending_save_deposit_payload", None)
+                if pending_payload:
+                    _commit_new_deposit(pending_payload, add_plate_to_client=False)
+                else:
+                    st.rerun()
+
+        _show_add_plate_popup(ask_new_plate_cli, clean_plate_cur, ask_plate_dec_key)
 
 
 # ==========================================================
@@ -2835,12 +3024,12 @@ elif active_page == "intake" and st.session_state["authenticated"]:
 # ==========================================================
 elif active_page == "archive" and st.session_state["authenticated"]:
     archive = db_data.get("archive", [])
-    st.markdown(f"""
+    render_html(f"""
     <div class="module-divider-bar">
         <span class="module-divider-title">📜 Archiwum Wydanych Depozytów</span>
         <span class="module-divider-badge mod-badge-dep">Wydane: {len(archive)}</span>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
     if archive:
         arch_q = st.text_input("🔍 Szukaj w archiwum (ID, rejestracja, klient, telefon, opony):", "", key="arch_search").lower().strip()
@@ -2861,7 +3050,7 @@ elif active_page == "archive" and st.session_state["authenticated"]:
                 a_dep_d = html_lib.escape(str(a.get("depositDate", "—")))
                 a_rel_d = html_lib.escape(str(a.get("releaseDate", "—")))
                 a_loc = html_lib.escape(str(a.get("location", "—")))
-                st.markdown(f"""
+                render_html(f"""
                 <div class="dep-card" style="border-left-color:#64748b;">
                     <div class="dep-card-header">
                         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -2877,7 +3066,7 @@ elif active_page == "archive" and st.session_state["authenticated"]:
                         <span>📍 Była lok.: {a_loc}</span>
                     </div>
                 </div>
-                """, unsafe_allow_html=True)
+                """)
         else:
             st.info("Brak archiwalnych wpisów pasujących do wyszukiwania.")
     else:
@@ -2890,12 +3079,12 @@ elif active_page == "archive" and st.session_state["authenticated"]:
 elif active_page == "clients" and st.session_state["authenticated"]:
     clients = db_data.get("clients", [])
     deposits = db_data.get("deposits", [])
-    st.markdown(f"""
+    render_html(f"""
     <div class="module-divider-bar">
         <span class="module-divider-title">👥 Kartoteka Klientów (Akronim, Telefon, Adres, Pojazdy)</span>
         <span class="module-divider-badge mod-badge-dep">Zapisani: {len(clients)}</span>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
     cli_q = st.text_input("🔍 Szukaj klienta (Akronim, Telefon, Adres, Nr Rejestracyjny):", "", key="cli_search_q").lower().strip()
     cli_filtered = []
@@ -2918,7 +3107,7 @@ elif active_page == "clients" and st.session_state["authenticated"]:
             addr_html = f'<span>🏠 {html_lib.escape(addr)}</span>' if addr else ""
             em_html = f'<span>✉️ {html_lib.escape(em)}</span>' if em else ""
 
-            st.markdown(f"""
+            render_html(f"""
             <div class="dep-card" style="border-left-color:#38bdf8;">
                 <div class="dep-card-header">
                     <strong style="font-size:15px; color:#ffffff;">👤 {html_lib.escape(acr)}</strong>
@@ -2934,20 +3123,20 @@ elif active_page == "clients" and st.session_state["authenticated"]:
                     {plates_pills}
                 </div>
             </div>
-            """, unsafe_allow_html=True)
+            """)
 
-            cc1, cc2 = st.columns([1, 2])
-            if cc1.button(f"➕ Przyjmij depozyt dla {acr}", key=f"btn_cli_intake_{idx_c}", type="primary", use_container_width=True):
+            cc1, cc2, _ = st.columns([1.3, 2.2, 2.5])
+            if cc1.button(f"➕ Depozyt ({acr})", key=f"btn_cli_intake_{idx_c}", type="primary", use_container_width=True):
                 st.session_state["intake_prefill_client_acronym"] = acr
                 st.session_state["current_nav_page"] = "intake"
                 st.rerun()
 
-            with cc2.expander(f"✏️ Edytuj dane klienta ({acr})"):
+            with cc2.expander(f"✏️ Edytuj dane ({acr})"):
                 ec_ph = st.text_input("Telefon:", value=ph, key=f"ed_c_ph_{idx_c}")
                 ec_ad = st.text_input("Adres:", value=addr, key=f"ed_c_ad_{idx_c}")
                 ec_em = st.text_input("E-mail:", value=em, key=f"ed_c_em_{idx_c}")
                 ec_pl = st.text_input("Numery rejestracyjne (oddzielone przecinkiem):", value=", ".join(pls), key=f"ed_c_pl_{idx_c}")
-                if st.button("💾 Zapisz zmiany klienta", key=f"btn_save_cli_{idx_c}", type="primary"):
+                if st.button("💾 Zapisz zmiany", key=f"btn_save_cli_{idx_c}", type="primary"):
                     c["phone"] = ec_ph.strip()
                     c["address"] = ec_ad.strip()
                     c["email"] = ec_em.strip()
