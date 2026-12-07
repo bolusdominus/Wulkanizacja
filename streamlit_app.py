@@ -3025,9 +3025,9 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
     archive = db_data.get("archive", [])
     clients = db_data.get("clients", [])
 
-    tab_baza, tab_nowy, tab_arch, tab_kli = st.tabs([
-        f"📊 Baza ({len(deposits)})",
+    tab_nowy, tab_baza, tab_arch, tab_kli = st.tabs([
         "➕ Nowy",
+        f"📊 Baza ({len(deposits)})",
         f"📜 Archiwum ({len(archive)})",
         f"👥 Klienci ({len(clients)})"
     ])
@@ -3763,43 +3763,50 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                             badges_a.append('<span style="background:rgba(245,158,11,0.18); color:#fcd34d; border:1px solid rgba(245,158,11,0.45); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">🧾 Do faktury</span>')
 
                     border_col = "#10b981" if (a_settled and (not a_wants_inv or a_invoiced)) else "#f59e0b"
-                    render_html(f"""
-                    <div class="dep-card" style="border-left-color:{border_col};">
-                        <div class="dep-card-header">
-                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                <span class="dep-id-badge">#{a_code}</span>
-                                <span class="dep-plate-badge">🚗 {a_plate}</span>
-                                <strong style="color:#f8fafc;">👤 {a_cli}</strong>
-                            </div>
-                            <span class="dep-days-badge">Wydano: {a_rel_d} (z {a_dep_d})</span>
-                        </div>
-                        <div class="dep-card-body">
-                            <span>📞 {a_ph}</span>
-                            <span>🛞 {a_size} • {a_brand}</span>
-                            <span>📍 Była lok.: {a_loc}</span>
-                            <span style="color:#34d399; font-weight:700;">💰 {a_price} zł</span>
-                            {''.join(badges_a)}
-                        </div>
-                    </div>
-                    """)
+                    show_settle_chk = not a_settled
+                    show_inv_chk = a_wants_inv and not a_invoiced
 
-                    chk_cols = st.columns(2 if a_wants_inv else 1)
-                    with chk_cols[0]:
-                        st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
-                        new_settled = st.checkbox("✅ Rozliczono", value=a_settled, key=f"arch_chk_settled_{a_id}_{idx_a}")
-                        if new_settled != a_settled:
-                            a["settled"] = bool(new_settled)
-                            save_db(db_data)
-                            st.rerun()
-                    if a_wants_inv:
-                        with chk_cols[1]:
-                            new_invoiced = st.checkbox("🧾 Wyfakturowano", value=a_invoiced, key=f"arch_chk_inv_{a_id}_{idx_a}")
-                            if new_invoiced != a_invoiced:
-                                a["invoiced"] = bool(new_invoiced)
-                                if new_invoiced:
-                                    a["settled"] = True
-                                save_db(db_data)
-                                st.rerun()
+                    with st.container(border=True):
+                        render_html(f"""
+                        <div style="border-left:4px solid {border_col}; padding-left:10px;">
+                            <div class="dep-card-header" style="margin-bottom:4px;">
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <span class="dep-id-badge">#{a_code}</span>
+                                    <span class="dep-plate-badge">🚗 {a_plate}</span>
+                                    <strong style="color:#f8fafc;">👤 {a_cli}</strong>
+                                </div>
+                                <span class="dep-days-badge">Wydano: {a_rel_d} (z {a_dep_d})</span>
+                            </div>
+                            <div class="dep-card-body">
+                                <span>📞 {a_ph}</span>
+                                <span>🛞 {a_size} • {a_brand}</span>
+                                <span>📍 Była lok.: {a_loc}</span>
+                                <span style="color:#34d399; font-weight:700;">💰 {a_price} zł</span>
+                                {''.join(badges_a)}
+                            </div>
+                        </div>
+                        """)
+
+                        if show_settle_chk or show_inv_chk:
+                            chk_cols = st.columns(2 if (show_settle_chk and show_inv_chk) else 1)
+                            col_i = 0
+                            if show_settle_chk:
+                                with chk_cols[col_i]:
+                                    st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
+                                    if st.checkbox("✅ Oznacz jako rozliczone", value=False, key=f"arch_chk_settled_{a_id}_{idx_a}"):
+                                        a["settled"] = True
+                                        save_db(db_data)
+                                        st.rerun()
+                                col_i += 1
+                            if show_inv_chk:
+                                with chk_cols[col_i]:
+                                    if col_i == 0:
+                                        st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
+                                    if st.checkbox("🧾 Oznacz jako wyfakturowane", value=False, key=f"arch_chk_inv_{a_id}_{idx_a}"):
+                                        a["invoiced"] = True
+                                        a["settled"] = True
+                                        save_db(db_data)
+                                        st.rerun()
             else:
                 st.info("Brak wpisów w archiwum dla podanych kryteriów.")
         else:
@@ -3816,7 +3823,66 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
 # 6. KONFIGURACJA & SŁOWNIKI (DLA ZALOGOWANYCH)
 # ==========================================================
 elif active_page == "config" and st.session_state["authenticated"]:
-    st.header("⚙️ Konfiguracja, Słowniki i Harmonogram Pracy")
+    st.header("⚙️ Konfiguracja, Słowniki i Backup")
+
+    # --- SEKCJA 0: BACKUP & RESTORE ---
+    st.subheader("💾 Kopia Zapasowa (Backup) i Przywracanie (Restore)")
+    st.caption("Pobierz pełny plik JSON przed większą aktualizacją. Zawiera: **depozyty, archiwum, terminarz wizyt, bazę klientów, słowniki usług, godziny pracy i ustawienia SMTP**.")
+    bk_col1, bk_col2 = st.columns(2)
+    with bk_col1:
+        backup_payload = {
+            "app": "Twoje4Kola Jutrosin",
+            "exportedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "database": db_data,
+            "config": app_config
+        }
+        backup_json_bytes = json.dumps(backup_payload, ensure_ascii=False, indent=2).encode("utf-8")
+        bk_filename = f"backup_twoje4kola_{datetime.now().strftime('%Y-%m-%d_%H%M')}.json"
+        st.download_button(
+            label="⬇️ Pobierz pełny Backup (.json)",
+            data=backup_json_bytes,
+            file_name=bk_filename,
+            mime="application/json",
+            type="primary",
+            use_container_width=True
+        )
+    with bk_col2:
+        uploaded_bk = st.file_uploader("Wgraj plik Backup (.json), aby przywrócić dane:", type=["json"], key="bk_restore_uploader")
+        if uploaded_bk is not None:
+            try:
+                parsed_bk = json.loads(uploaded_bk.getvalue().decode("utf-8"))
+                bk_db = parsed_bk.get("database")
+                bk_cfg = parsed_bk.get("config")
+                if not isinstance(bk_db, dict) and not isinstance(bk_cfg, dict):
+                    st.error("Nieprawidłowy format pliku backupu (brak sekcji `database` lub `config`).")
+                else:
+                    n_dep = len(bk_db.get("deposits", [])) if isinstance(bk_db, dict) else 0
+                    n_arc = len(bk_db.get("archive", [])) if isinstance(bk_db, dict) else 0
+                    n_app = len(bk_db.get("appointments", [])) if isinstance(bk_db, dict) else 0
+                    n_cli = len(bk_db.get("clients", [])) if isinstance(bk_db, dict) else 0
+                    n_srv = len(bk_cfg.get("services", [])) if isinstance(bk_cfg, dict) else 0
+                    exp_at = parsed_bk.get("exportedAt", "nieznana data")
+                    st.info(f"📦 Backup z **{exp_at}**: Depozyty: **{n_dep}**, Archiwum: **{n_arc}**, Wizyty: **{n_app}**, Klienci: **{n_cli}**, Usługi: **{n_srv}**.")
+                    if st.button("♻️ Przywróć wszystkie dane z tego pliku", key="btn_confirm_restore_bk", type="primary", use_container_width=True):
+                        ok_r = True
+                        if isinstance(bk_db, dict):
+                            bk_db.setdefault("deposits", [])
+                            bk_db.setdefault("archive", [])
+                            bk_db.setdefault("appointments", [])
+                            bk_db.setdefault("clients", [])
+                            sync_clients_from_records(bk_db)
+                            ok_r = ok_r and save_db(bk_db)
+                        if isinstance(bk_cfg, dict):
+                            ok_r = ok_r and save_config(bk_cfg)
+                        if ok_r:
+                            st.success("✅ Pomyślnie przywrócono pełny backup (depozyty, terminarz, klienci i konfiguracja)!")
+                            st.rerun()
+                        else:
+                            st.error("❌ Błąd podczas zapisywania przywracanych plików.")
+            except Exception as exc_bk:
+                st.error(f"❌ Nie udało się odczytać pliku JSON: {exc_bk}")
+
+    st.markdown("---")
     st.caption("Wszystkie poniższe tabele są w pełni edytowalne. Możesz zmieniać nazwy, czasy trwania, ceny i godziny pracy.")
 
     # --- SEKCJA A: SŁOWNIK USŁUG ---
