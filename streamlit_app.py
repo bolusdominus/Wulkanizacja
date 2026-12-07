@@ -595,19 +595,133 @@ st.markdown("""
         margin-bottom: 8px;
     }
 
-    /* Karty depozytów w Magazynie (czytelne na telefonie i PC) */
+    /* Karty depozytów w Magazynie (kolory wg typu depozytu) */
     .dep-card {
         background: #131b2e;
         border: 1px solid #23314d;
         border-left: 4px solid #10b981;
-        border-radius: 10px;
-        padding: 10px 14px;
-        margin-bottom: 6px;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+        border-radius: 9px;
+        padding: 8px 12px;
+        margin-bottom: 5px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+    .dep-card.dep-type-rims {
+        border-left-color: #cbd5e1;
+        border-color: rgba(203, 213, 225, 0.35);
+        background: linear-gradient(135deg, rgba(148, 163, 184, 0.16), #151d2e);
+    }
+    .dep-card.dep-type-summer {
+        border-left-color: #22c55e;
+        border-color: rgba(34, 197, 94, 0.35);
+        background: linear-gradient(135deg, rgba(34, 197, 94, 0.14), #111f1d);
+    }
+    .dep-card.dep-type-winter {
+        border-left-color: #38bdf8;
+        border-color: rgba(56, 189, 248, 0.35);
+        background: linear-gradient(135deg, rgba(56, 189, 248, 0.15), #101b2e);
+    }
+    .dep-card.dep-type-allseason {
+        border-left-color: #f59e0b;
+        border-color: rgba(245, 158, 11, 0.35);
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), #1d1a14);
     }
     .dep-card.dep-aging {
-        border-left-color: #f59e0b;
-        background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), #131b2e);
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.55), 0 3px 10px rgba(0, 0, 0, 0.3);
+    }
+
+    /* Stała siatka godzinowa kalendarza z białymi kreskami co pełną godzinę */
+    .cal-timeline-wrap {
+        position: relative;
+        width: 100%;
+        background: #0d1322;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        overflow: hidden;
+        margin-bottom: 10px;
+    }
+    .cal-hour-line {
+        position: absolute;
+        left: 0;
+        right: 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.28);
+        pointer-events: none;
+        z-index: 1;
+    }
+    .cal-hour-label {
+        position: absolute;
+        left: 5px;
+        top: 1px;
+        font-size: 10px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.55);
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+        z-index: 2;
+    }
+    .cal-event-block {
+        position: absolute;
+        left: 44px;
+        right: 6px;
+        border-radius: 6px;
+        padding: 3px 7px;
+        box-sizing: border-box;
+        overflow: hidden;
+        z-index: 3;
+        border: 1px solid #38bdf8;
+        background: linear-gradient(135deg, rgba(2, 132, 199, 0.28), rgba(15, 23, 42, 0.96));
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 1px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+    .cal-event-block.type-stal {
+        border-color: #38bdf8;
+        background: linear-gradient(135deg, rgba(2, 132, 199, 0.3), rgba(15, 23, 42, 0.96));
+    }
+    .cal-event-block.type-alu {
+        border-color: #34d399;
+        background: linear-gradient(135deg, rgba(5, 150, 105, 0.3), rgba(15, 23, 42, 0.96));
+    }
+    .cal-event-block.type-alupremium {
+        border-color: #c084fc;
+        background: linear-gradient(135deg, rgba(124, 58, 237, 0.32), rgba(15, 23, 42, 0.96));
+    }
+    .cal-event-block.type-bus {
+        border-color: #fcd34d;
+        background: linear-gradient(135deg, rgba(217, 119, 6, 0.3), rgba(15, 23, 42, 0.96));
+    }
+    .cal-event-block.type-szybki {
+        border-color: #f472b6;
+        background: linear-gradient(135deg, rgba(219, 39, 119, 0.3), rgba(15, 23, 42, 0.96));
+    }
+    .cal-event-block.cal-free-pub {
+        border: 1px dashed rgba(16, 185, 129, 0.55);
+        background: rgba(16, 185, 129, 0.14);
+        color: #34d399;
+    }
+    .cal-ev-row1 {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .cal-ev-row2 {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        line-height: 1.15;
+        color: #cbd5e1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .dep-card-header {
         display: flex;
@@ -2111,7 +2225,7 @@ def render_station_timeline(st_apps, station_num, station_label, wh, is_admin=Tr
     eh, em = map(int, wh.get("end", "18:00").split(":"))
     day_s = sh * 60 + sm
     day_e = eh * 60 + em
-    total_m = max(1, day_e - day_s)
+    total_m = max(60, day_e - day_s)
 
     free_slots = compute_free_intervals(st_apps, day_s, day_e, min_gap=15)
     free_m = sum(e - s for s, e in free_slots)
@@ -2119,79 +2233,100 @@ def render_station_timeline(st_apps, station_num, station_label, wh, is_admin=Tr
     pct_free = int((free_m / total_m) * 100)
     pct_busy = 100 - pct_free
 
-    # W widoku publicznym pokazujemy WYŁĄCZNIE wolne sloty (bez kafelków wizyt i bez szczegółów!)
+    # Nagłówek stanowiska
     if not is_admin:
         badge_txt = f"🟢 Wolne ({free_m // 60}h {free_m % 60:02d}m)" if free_slots else "Brak wolnych"
         render_html(f"""
-        <div class="station-column-header" style="margin-bottom:6px; padding:7px 12px;">
-            <div class="station-title" style="font-size:13.5px;">{station_label}</div>
+        <div class="station-column-header" style="margin-bottom:5px; padding:6px 10px;">
+            <div class="station-title" style="font-size:13px;">{station_label}</div>
             <div class="station-badge-count {'count-free' if free_slots else 'count-busy'}">{badge_txt}</div>
         </div>
         """)
-        if free_slots:
-            for fs_s, fs_e in free_slots:
-                gap = fs_e - fs_s
-                gap_txt = f"{gap // 60}h {gap % 60:02d}m" if gap >= 60 else f"{gap} min"
-                render_html(f"""
-                <div class="free-slot-card" style="padding:7px 11px; font-size:12.5px;">
-                    <span>🟢 <strong>{fs_s // 60:02d}:{fs_s % 60:02d} – {fs_e // 60:02d}:{fs_e % 60:02d}</strong></span>
-                    <span>Wolny ({gap_txt})</span>
-                </div>
-                """)
-        else:
-            st.caption("Brak wolnych terminów na tym stanowisku.")
-        return
+    else:
+        badge_txt = f"🟢 Wolne: {free_m // 60}h {free_m % 60:02d}m ({pct_free}%)"
+        bar_grad = "linear-gradient(90deg, #38bdf8, #818cf8)" if station_num == 1 else "linear-gradient(90deg, #c084fc, #f472b6)"
+        render_html(f"""
+        <div class="station-column-header" style="margin-bottom:4px; padding:6px 10px;">
+            <div class="station-title" style="font-size:13.5px;">{station_label}</div>
+            <div class="station-badge-count {'count-busy' if busy_m > 0 else 'count-free'}">{badge_txt}</div>
+        </div>
+        <div style="width: 100%; height: 4px; background: rgba(255,255,255,0.08); border-radius: 3px; margin: 0 0 6px 0; overflow: hidden;">
+            <div style="width: {pct_busy}%; height: 100%; background: {bar_grad}; border-radius: 3px;"></div>
+        </div>
+        """)
 
-    # Widok Admina (wolne okna + pełne kafelki wizyt)
-    sorted_apps = sorted(st_apps, key=lambda x: x.get("startTime", "00:00"))
-    badge_txt = f"🟢 Wolne: {free_m // 60}h {free_m % 60:02d}m ({pct_free}%)"
-    bar_grad = "linear-gradient(90deg, #38bdf8, #818cf8)" if station_num == 1 else "linear-gradient(90deg, #c084fc, #f472b6)"
+    # Stała rozwinięta siatka godzinowa (min..max godzin pracy) z białymi kreskami co pełną godzinę
+    px_per_min = 0.85
+    total_h_px = int(total_m * px_per_min) + 18
 
-    render_html(f"""
-    <div class="station-column-header">
-        <div class="station-title">{station_label}</div>
-        <div class="station-badge-count {'count-busy' if busy_m > 0 else 'count-free'}">{badge_txt}</div>
-    </div>
-    <div style="width: 100%; height: 5px; background: rgba(255,255,255,0.08); border-radius: 3px; margin: 2px 0 8px 0; overflow: hidden;">
-        <div style="width: {pct_busy}%; height: 100%; background: {bar_grad}; border-radius: 3px;"></div>
-    </div>
-    """)
+    grid_parts = []
+    first_full_h = (day_s + 59) // 60
+    last_full_h = day_e // 60
+    for h in range(first_full_h, last_full_h + 1):
+        top_px = int((h * 60 - day_s) * px_per_min)
+        grid_parts.append(
+            f'<div class="cal-hour-line" style="top:{top_px}px;"></div>'
+            f'<div class="cal-hour-label" style="top:{top_px + 1}px;">{h:02d}:00</div>'
+        )
 
-    cur_t = day_s
-    for app in sorted_apps:
-        try:
-            ash, asm = map(int, app.get("startTime", "08:00").split(":"))
-            aeh, aem = map(int, app.get("endTime", "09:00").split(":"))
-            app_s = ash * 60 + asm
-            app_e = aeh * 60 + aem
-        except Exception:
-            app_s = cur_t
-            app_e = cur_t + int(app.get("durationMinutes", 45))
+    event_parts = []
+    if not is_admin:
+        # Podgląd publiczny: wyłącznie zielone wolne sloty na stałej siatce godzinowej
+        for fs_s, fs_e in free_slots:
+            top_px = int((fs_s - day_s) * px_per_min) + 1
+            h_px = max(20, int((fs_e - fs_s) * px_per_min) - 2)
+            gap = fs_e - fs_s
+            gap_txt = f"{gap // 60}h {gap % 60:02d}m" if gap >= 60 else f"{gap}m"
+            event_parts.append(
+                f'<div class="cal-event-block cal-free-pub" style="top:{top_px}px; height:{h_px}px;">'
+                f'<div class="cal-ev-row1"><span>🟢 <strong>{fs_s//60:02d}:{fs_s%60:02d}–{fs_e//60:02d}:{fs_e%60:02d}</strong></span><span>Wolny ({gap_txt})</span></div>'
+                f'</div>'
+            )
+    else:
+        # Widok Admina: kompaktowe kafelki wizyt dokładnie na swoich godzinach
+        for app in sorted(st_apps, key=lambda x: x.get("startTime", "00:00")):
+            try:
+                ash, asm = map(int, app.get("startTime", "08:00").split(":"))
+                aeh, aem = map(int, app.get("endTime", "09:00").split(":"))
+                app_s = ash * 60 + asm
+                app_e = aeh * 60 + aem
+            except Exception:
+                continue
+            clamped_s = max(day_s, min(day_e, app_s))
+            clamped_e = max(clamped_s + 15, min(day_e, app_e))
+            top_px = int((clamped_s - day_s) * px_per_min) + 1
+            h_px = max(24, int((clamped_e - clamped_s) * px_per_min) - 2)
 
-        if app_s > cur_t:
-            gap = app_s - cur_t
-            if gap >= 15:
-                gap_txt = f"{gap // 60}h {gap % 60:02d}m" if gap >= 60 else f"{gap} min"
-                render_html(f"""
-                <div class="free-slot-card">
-                    <span>🟢 <strong>{cur_t // 60:02d}:{cur_t % 60:02d} – {app_s // 60:02d}:{app_s % 60:02d}</strong></span>
-                    <span>✓ Wolne {gap_txt}</span>
-                </div>
-                """)
+            css_cls, pretty_name = get_service_info(app.get("serviceName", ""))
+            plate = html_lib.escape(str(app.get("carLicensePlate", "") or "Brak"))
+            client = html_lib.escape(str(app.get("clientAcronym", "") or "KLIENT"))
+            phone = html_lib.escape(str(app.get("clientPhone", "") or ""))
+            price = float(app.get("price", 0) or 0)
+            ph_part = f" • 📞{phone}" if phone else ""
+            time_str = f"{app.get('startTime','')}–{app.get('endTime','')}"
 
-        render_admin_app_card(app)
-        cur_t = max(cur_t, app_e)
+            if h_px < 34:
+                # Bardzo kompaktowy 1-liniowy kafelek (np. 30 min)
+                event_parts.append(
+                    f'<div class="cal-event-block {css_cls}" style="top:{top_px}px; height:{h_px}px;">'
+                    f'<div class="cal-ev-row1"><span><strong>{time_str}</strong> 🚗{plate} ({client})</span><span style="color:#34d399; font-weight:800;">{price:.0f}zł</span></div>'
+                    f'</div>'
+                )
+            else:
+                event_parts.append(
+                    f'<div class="cal-event-block {css_cls}" style="top:{top_px}px; height:{h_px}px;">'
+                    f'<div class="cal-ev-row1"><span><strong>{time_str}</strong> • {html_lib.escape(pretty_name)}</span><span style="color:#34d399; font-weight:800;">{price:.0f} zł</span></div>'
+                    f'<div class="cal-ev-row2"><span>🚗 <strong>{plate}</strong> • 👤 {client}{ph_part}</span></div>'
+                    f'</div>'
+                )
 
-    if cur_t < day_e:
-        gap = day_e - cur_t
-        if gap >= 15:
-            gap_txt = f"{gap // 60}h {gap % 60:02d}m" if gap >= 60 else f"{gap} min"
-            render_html(f"""
-            <div class="free-slot-card">
-                <span>🟢 <strong>{cur_t // 60:02d}:{cur_t % 60:02d} – {day_e // 60:02d}:{day_e % 60:02d}</strong></span>
-                <span>✓ Wolne {gap_txt}</span>
-            </div>
-            """)
+    timeline_html = (
+        f'<div class="cal-timeline-wrap" style="height:{total_h_px}px;">'
+        + "".join(grid_parts)
+        + "".join(event_parts)
+        + '</div>'
+    )
+    render_html(timeline_html)
 
 def render_week_view(current_date, appointments, cfg, is_admin=True):
     start_of_week = current_date - timedelta(days=current_date.weekday())
@@ -2327,6 +2462,7 @@ def render_week_view(current_date, appointments, cfg, is_admin=True):
             if st.button("Dzień 🔍", key=f"wk_jump_{'adm' if is_admin else 'pub'}_{d_str}", use_container_width=True):
                 st.session_state["cal_date"] = d
                 if is_admin:
+                    st.session_state["adm_date_picker"] = d
                     st.session_state["adm_view_mode_toggle"] = "📆 Dzień"
                 else:
                     st.session_state["pub_view_mode_toggle"] = "📆 Dzień"
@@ -2400,15 +2536,28 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
     st1_apps = [a for a in matching if int(a.get("station", 1)) == 1]
     st2_apps = [a for a in matching if int(a.get("station", 1)) == 2]
 
+    def _shift_adm_date(delta_days):
+        new_d = st.session_state["cal_date"] + timedelta(days=delta_days)
+        st.session_state["cal_date"] = new_d
+        st.session_state["adm_date_picker"] = new_d
+
+    def _set_adm_today():
+        today_d = date.today()
+        st.session_state["cal_date"] = today_d
+        st.session_state["adm_date_picker"] = today_d
+
+    def _on_adm_picker_change():
+        st.session_state["cal_date"] = st.session_state["adm_date_picker"]
+
+    if "adm_date_picker" not in st.session_state:
+        st.session_state["adm_date_picker"] = st.session_state["cal_date"]
+
     adm_v_col1, adm_v_col2 = st.columns([1.6, 1.4])
     with adm_v_col1:
         st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
         admin_view_mode = st.radio("Widok kalendarza:", ["📆 Dzień", "🗓️ Tydzień"], horizontal=True, key="adm_view_mode_toggle", label_visibility="collapsed")
     with adm_v_col2:
-        chosen_adm_d = st.date_input("Dzień kalendarza:", value=st.session_state["cal_date"], key="adm_date_picker", label_visibility="collapsed")
-        if chosen_adm_d != st.session_state["cal_date"]:
-            st.session_state["cal_date"] = chosen_adm_d
-            st.rerun()
+        st.date_input("Dzień kalendarza:", key="adm_date_picker", on_change=_on_adm_picker_change, label_visibility="collapsed")
 
     if admin_view_mode == "🗓️ Tydzień":
         render_week_view(st.session_state["cal_date"], apps, app_config, is_admin=True)
@@ -2417,17 +2566,11 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
         nav_adm1, nav_adm2, nav_adm3 = st.columns(3)
         with nav_adm1:
             st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
-            if st.button("◀ Wczoraj", key="adm_prev_d", use_container_width=True):
-                st.session_state["cal_date"] -= timedelta(days=1)
-                st.rerun()
+            st.button("◀ Wczoraj", key="adm_prev_d", on_click=_shift_adm_date, args=(-1,), use_container_width=True)
         with nav_adm2:
-            if st.button("Dziś", key="adm_today_d", use_container_width=True):
-                st.session_state["cal_date"] = date.today()
-                st.rerun()
+            st.button("Dziś", key="adm_today_d", on_click=_set_adm_today, use_container_width=True)
         with nav_adm3:
-            if st.button("Jutro ▶", key="adm_next_d", use_container_width=True):
-                st.session_state["cal_date"] += timedelta(days=1)
-                st.rerun()
+            st.button("Jutro ▶", key="adm_next_d", on_click=_shift_adm_date, args=(1,), use_container_width=True)
 
         polish_weekdays = ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"]
         polish_months = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
@@ -3009,8 +3152,28 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     addr_html = f'<span>🏠 {addr_esc}</span>' if addr_raw else ""
                     notes_html = f'<div class="dep-notes-row">📝 Uwagi: {notes_esc}</div>' if notes_raw else ""
 
+                    season_low = str(d.get("tireSeason", "") or "").lower()
+                    rim_low = str(d.get("tireRimType", "") or "").lower()
+                    if "letn" in season_low:
+                        season_icon = "☀️"
+                    elif "zim" in season_low:
+                        season_icon = "❄️"
+                    elif "całor" in season_low or "calor" in season_low or "wielo" in season_low:
+                        season_icon = "🍂"
+                    else:
+                        season_icon = "🛞"
+
+                    if "aluminiow" in rim_low or "stalow" in rim_low:
+                        dep_type_cls = "dep-type-rims"
+                    elif "letn" in season_low:
+                        dep_type_cls = "dep-type-summer"
+                    elif "zim" in season_low:
+                        dep_type_cls = "dep-type-winter"
+                    else:
+                        dep_type_cls = "dep-type-allseason"
+
                     render_html(f"""
-                    <div class="dep-card {'dep-aging' if is_old else ''}">
+                    <div class="dep-card {dep_type_cls} {'dep-aging' if is_old else ''}">
                         <div class="dep-card-header">
                             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                 <span class="dep-id-badge">#{dep_code}</span>
@@ -3026,7 +3189,7 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                             <span>{phone_html}</span>
                             {addr_html}
                             <span>🛞 <strong>{qty_txt}</strong> • {t_size} • {t_brand}</span>
-                            <span>🌤️ {t_season} • Felgi: {t_rim}</span>
+                            <span>{season_icon} {t_season} • Felgi: {t_rim}</span>
                             <span style="color:#34d399; font-weight:700;">💰 {price_val} zł</span>
                         </div>
                         {notes_html}
@@ -3629,6 +3792,7 @@ elif active_page == "config" and st.session_state["authenticated"]:
 
     st.markdown("---")
     st.subheader("✉️ Ustawienia wysyłki pokwitowań E-mail (SMTP)")
+    st.caption("Dla Gmaila użyj hosta `smtp.gmail.com`, portu `587` (lub `465`) oraz **Hasła aplikacji** (App Password) z konta Google. Po wpisaniu danych kliknij najpierw Zapisz, a potem wyślij test.")
     cur_smtp = get_smtp_settings(app_config)
     sm1, sm2 = st.columns([3, 1])
     smtp_host_in = sm1.text_input("Serwer SMTP (host):", value=cur_smtp.get("host", "smtp.gmail.com"))
@@ -3636,6 +3800,26 @@ elif active_page == "config" and st.session_state["authenticated"]:
     sm3, sm4 = st.columns(2)
     smtp_user_in = sm3.text_input("Login / E-mail nadawcy:", value=cur_smtp.get("user", ""))
     smtp_pass_in = sm4.text_input("Hasło / Hasło aplikacji SMTP:", value=cur_smtp.get("pass", ""), type="password")
+
+    st_t1, st_t2 = st.columns([2.5, 1.5])
+    test_to_in = st_t1.text_input("Adres do testu SMTP:", value=cur_smtp.get("user", ""), placeholder="np. michal@twoje4kola.pl", label_visibility="collapsed")
+    if st_t2.button("🧪 Wyślij testowego e-maila", key="btn_test_smtp", use_container_width=True):
+        if not smtp_host_in.strip() or not smtp_user_in.strip() or not smtp_pass_in.strip():
+            st.warning("Wypełnij host, login i hasło SMTP przed testem.")
+        elif not test_to_in.strip() or "@" not in test_to_in:
+            st.warning("Podaj poprawny adres e-mail odbiorcy testu.")
+        else:
+            test_cfg = {"smtp": {"host": smtp_host_in.strip(), "port": int(smtp_port_in), "user": smtp_user_in.strip(), "pass": smtp_pass_in.strip()}}
+            ok_t, msg_t = send_receipt_email(
+                test_to_in.strip(),
+                "Test SMTP — Twoje4Kola Jutrosin",
+                "<h3>✅ Test SMTP zakończony sukcesem!</h3><p>Wysyłka pokwitowań depozytów z aplikacji Twoje4Kola Jutrosin działa poprawnie.</p>",
+                test_cfg
+            )
+            if ok_t:
+                st.success(f"✅ {msg_t}")
+            else:
+                st.error(f"❌ {msg_t}")
 
     if st.button("💾 Zapisz Całą Konfigurację i Słowniki", type="primary", use_container_width=True):
         new_services_list = []
