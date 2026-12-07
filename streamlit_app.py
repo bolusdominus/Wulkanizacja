@@ -89,6 +89,19 @@ st.markdown("""
         background: transparent !important;
     }
 
+    /* Ukrycie paska Streamlit Cloud (Share, gwiazdka, ołówek, GitHub, menu ⋮) przy zachowaniu strzałki sidebara */
+    [data-testid="stToolbar"],
+    [data-testid="stToolbarActions"],
+    [data-testid="stDecoration"],
+    [data-testid="stStatusWidget"],
+    [data-testid="manage-app-button"],
+    .stAppDeployButton,
+    #MainMenu,
+    footer {
+        display: none !important;
+        visibility: hidden !important;
+    }
+
     /* Przyciski standardowe (kompaktowe i wyraźnie rozróżnione aktywne vs nieaktywne) */
     .stButton > button,
     .stDownloadButton > button,
@@ -1905,7 +1918,7 @@ if not st.session_state["authenticated"]:
         st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
         render_html("""
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span style="font-size:15px; font-weight:800; color:#f8fafc;">🛞 Wulkanizacja Michał</span>
+            <span style="font-size:15px; font-weight:800; color:#f8fafc;">🛞 Twoje4Kola Jutrosin</span>
             <a href="tel:600223669" style="color:#38bdf8; font-weight:800; font-size:13.5px; text-decoration:none;">📞 600 223 669</a>
         </div>
         """)
@@ -1943,15 +1956,18 @@ if not st.session_state["authenticated"] and st.session_state["show_login_modal"
                 allowed_list = [str(x).strip().lower() for x in allowed_list]
 
             is_email_valid = (
-                "*" in allowed_list or 
-                login_email in allowed_list or 
-                login_email == "admin"
+                bool(login_email) and
+                login_email != "admin" and
+                ("@" in login_email) and
+                ("*" in allowed_list or login_email in allowed_list)
             )
-            correct_password = str(app_config.get("adminPassword", "admin")).strip()
+            correct_password = str(app_config.get("adminPassword", "")).strip()
 
-            if not is_email_valid:
+            if login_email == "admin" and login_password == "admin":
+                st.error("Logowanie na domyślne konto admin/admin jest wyłączone.")
+            elif not is_email_valid:
                 st.error("Brak uprawnień dla podanego adresu e-mail.")
-            elif login_password != correct_password:
+            elif not correct_password or login_password != correct_password:
                 st.error("Nieprawidłowe hasło.")
             else:
                 st.session_state["authenticated"] = True
