@@ -3186,7 +3186,13 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
 
                     paid_upfront_b = bool(d.get("paidUpfront", False))
                     wants_inv_b = bool(d.get("wantsInvoice", False))
-                    pay_badge_html = '<span style="background:rgba(16,185,129,0.16); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">💳 Zapłacono z góry</span>' if paid_upfront_b else ""
+                    invoiced_b = bool(d.get("invoiced", False))
+                    is_settled_b = paid_upfront_b or invoiced_b or bool(d.get("settled", False))
+                    if is_settled_b:
+                        settle_lbl = "✅ Rozliczone (z góry)" if paid_upfront_b else "✅ Rozliczone"
+                        pay_badge_html = f'<span style="background:rgba(16,185,129,0.18); color:#6ee7b7; border:1px solid rgba(16,185,129,0.45); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">{settle_lbl}</span>'
+                    else:
+                        pay_badge_html = '<span style="background:rgba(239,68,68,0.18); color:#fca5a5; border:1px solid rgba(239,68,68,0.45); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">❌ Nierozliczone</span>'
                     inv_badge_html = '<span style="background:rgba(245,158,11,0.16); color:#fcd34d; border:1px solid rgba(245,158,11,0.35); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">🧾 Faktura</span>' if wants_inv_b else ""
 
                     render_html(f"""
@@ -3740,8 +3746,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     a_price = a.get("price", 0)
                     a_paid_up = bool(a.get("paidUpfront", False))
                     a_wants_inv = bool(a.get("wantsInvoice", False))
-                    a_settled = bool(a.get("settled", False))
                     a_invoiced = bool(a.get("invoiced", False))
+                    a_settled = bool(a.get("settled", False)) or a_paid_up or a_invoiced
 
                     badges_a = []
                     if a_paid_up:
@@ -3790,6 +3796,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                             new_invoiced = st.checkbox("🧾 Wyfakturowano", value=a_invoiced, key=f"arch_chk_inv_{a_id}_{idx_a}")
                             if new_invoiced != a_invoiced:
                                 a["invoiced"] = bool(new_invoiced)
+                                if new_invoiced:
+                                    a["settled"] = True
                                 save_db(db_data)
                                 st.rerun()
             else:
