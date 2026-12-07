@@ -87,6 +87,11 @@ st.markdown("""
 
     header[data-testid="stHeader"] {
         background: transparent !important;
+        pointer-events: none !important;
+    }
+    header[data-testid="stHeader"] button,
+    header[data-testid="stHeader"] [data-testid="stSidebarCollapsedControl"] {
+        pointer-events: auto !important;
     }
 
     /* Ukrycie paska Streamlit Cloud (Share, gwiazdka, ołówek, GitHub, menu ⋮) przy zachowaniu strzałki sidebara */
