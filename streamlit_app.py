@@ -4,6 +4,10 @@ import json
 import os
 import re
 import html as html_lib
+import smtplib
+import urllib.parse
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from datetime import datetime, date, timedelta
 import pandas as pd
 import io
@@ -163,6 +167,39 @@ st.markdown("""
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
+    }
+
+    /* Wąskie, małe przyciski pigułkowe w jednej linii (bez rozciągania na 100% szerokości) */
+    div[data-testid="stHorizontalBlock"]:has(.keep-inline-compact) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.keep-inline-compact) > div[data-testid="stColumn"],
+    div[data-testid="stHorizontalBlock"]:has(.keep-inline-compact) > div[data-testid="column"] {
+        width: auto !important;
+        min-width: 0 !important;
+        flex: 0 0 auto !important;
+    }
+    div[data-testid="stElementContainer"]:has(.keep-inline-compact),
+    div.element-container:has(.keep-inline-compact) {
+        display: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0 !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.keep-inline-compact) button {
+        min-height: 24px !important;
+        padding: 1px 9px !important;
+        width: auto !important;
+        border-radius: 5px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.keep-inline-compact) button p {
+        font-size: 11px !important;
+        white-space: nowrap !important;
     }
 
     /* Kompaktowe zakładki st.tabs (zawsze w jednej linii na telefonie) */
@@ -745,54 +782,77 @@ def find_matching_client(clients, acronym_in="", phone_in="", plate_in=""):
     return None
 
 def sync_clients_from_records(data):
-    """Uzupełnia kartotekę klientów z istniejących depozytów i archiwum (bez utraty zapisanych danych)."""
+    """Uzupełnia wspólną kartotekę klientów z depozytów, archiwum ORAZ kalendarza wizyt."""
     clients = data.setdefault("clients", [])
     by_acronym = {str(c.get("acronym", "")).strip().lower(): c for c in clients if str(c.get("acronym", "")).strip()}
 
+    def _merge_rec(acr_raw, phone_raw="", addr_raw="", email_raw="", plate_raw=""):
+        acr = str(acr_raw or "").strip()
+        if not acr or acr.upper() in ("KLIENT", "BRAK", "BRAK REJ."):
+            return
+        k = acr.lower()
+        phone = str(phone_raw or "").strip()
+        address = str(addr_raw or "").strip()
+        email = str(email_raw or "").strip()
+        plate = normalize_plate(plate_raw)
+        if plate.upper() in ("BRAK", "BRAK REJ."):
+            plate = ""
+
+        if k not in by_acronym:
+            new_c = {
+                "acronym": acr,
+                "phone": phone,
+                "address": address,
+                "email": email,
+                "plates": [plate] if plate else []
+            }
+            clients.append(new_c)
+            by_acronym[k] = new_c
+        else:
+            c = by_acronym[k]
+            if phone and not c.get("phone"):
+                c["phone"] = phone
+            if address and not c.get("address"):
+                c["address"] = address
+            if email and not c.get("email"):
+                c["email"] = email
+            c.setdefault("plates", [])
+            if plate and compact_plate(plate) not in {compact_plate(x) for x in c["plates"]}:
+                c["plates"].append(plate)
+
     for src_key in ("deposits", "archive"):
         for rec in data.get(src_key, []):
-            acr = str(rec.get("clientName", "")).strip()
-            if not acr:
-                continue
-            k = acr.lower()
-            phone = str(rec.get("clientPhone", "") or "").strip()
-            address = str(rec.get("clientAddress", "") or "").strip()
-            email = str(rec.get("clientEmail", "") or "").strip()
-            plate = normalize_plate(rec.get("carLicensePlate", ""))
+            _merge_rec(
+                rec.get("clientName", ""),
+                rec.get("clientPhone", ""),
+                rec.get("clientAddress", ""),
+                rec.get("clientEmail", ""),
+                rec.get("carLicensePlate", "")
+            )
 
-            if k not in by_acronym:
-                new_c = {
-                    "acronym": acr,
-                    "phone": phone,
-                    "address": address,
-                    "email": email,
-                    "plates": [plate] if plate else []
-                }
-                clients.append(new_c)
-                by_acronym[k] = new_c
-            else:
-                c = by_acronym[k]
-                if phone and not c.get("phone"):
-                    c["phone"] = phone
-                if address and not c.get("address"):
-                    c["address"] = address
-                if email and not c.get("email"):
-                    c["email"] = email
-                c.setdefault("plates", [])
-                if plate and compact_plate(plate) not in {compact_plate(x) for x in c["plates"]}:
-                    c["plates"].append(plate)
+    for app in data.get("appointments", []):
+        _merge_rec(
+            app.get("clientAcronym", ""),
+            app.get("clientPhone", ""),
+            "",
+            "",
+            app.get("carLicensePlate", "")
+        )
+
     return data
 
 def upsert_client(data, acronym, phone="", address="", email="", plate="", add_plate=True):
-    """Zapisuje lub aktualizuje klienta w kartotece (z opcjonalnym dopisaniem nowego Nr Rej.)."""
+    """Zapisuje lub aktualizuje klienta we wspólnej kartotece (Depozyty + Kalendarz Wizyt)."""
     acr = str(acronym or "").strip()
-    if not acr:
+    if not acr or acr.upper() in ("KLIENT", "BRAK"):
         return
     clients = data.setdefault("clients", [])
     phone_c = str(phone or "").strip()
     addr_c = str(address or "").strip()
     email_c = str(email or "").strip()
     plate_c = normalize_plate(plate)
+    if plate_c.upper() in ("BRAK", "BRAK REJ."):
+        plate_c = ""
 
     existing = next((c for c in clients if str(c.get("acronym", "")).strip().lower() == acr.lower()), None)
     if existing:
@@ -816,6 +876,80 @@ def upsert_client(data, acronym, phone="", address="", email="", plate="", add_p
             "email": email_c,
             "plates": [plate_c] if (add_plate and plate_c) else []
         })
+
+def render_clients_directory(data, key_prefix="dep"):
+    """Wspólny widok i edycja bazy klientów (dla Depozytów oraz Kalendarza Wizyt)."""
+    clients = data.get("clients", [])
+    deposits = data.get("deposits", [])
+    appointments = data.get("appointments", [])
+
+    cli_q = st.text_input(
+        "🔍 Szukaj klienta (Akronim, Telefon, Adres, Nr Rej.):",
+        "",
+        key=f"{key_prefix}_cli_search_q"
+    ).lower().strip()
+
+    cli_filtered = [
+        c for c in sorted(clients, key=lambda x: str(x.get("acronym", "")).lower())
+        if cli_q in f"{c.get('acronym','')} {c.get('phone','')} {c.get('address','')} {c.get('email','')} {' '.join(c.get('plates',[]))}".lower()
+    ]
+
+    if cli_filtered:
+        for idx_c, c in enumerate(cli_filtered):
+            acr = str(c.get("acronym", ""))
+            ph = str(c.get("phone", "") or "")
+            addr = str(c.get("address", "") or "")
+            em = str(c.get("email", "") or "")
+            pls = c.get("plates", [])
+            active_dep_cnt = sum(1 for d in deposits if str(d.get("clientName", "")).strip().lower() == acr.lower())
+            app_cnt = sum(1 for a in appointments if str(a.get("clientAcronym", "")).strip().lower() == acr.lower())
+
+            plates_pills = " ".join([f'<span class="dep-plate-badge" style="font-size:11px; padding:1px 6px;">{html_lib.escape(p)}</span>' for p in pls]) or '<span style="color:#64748b;">Brak aut</span>'
+            ph_html = f'<a href="tel:{html_lib.escape(ph)}" class="dep-phone-link">📞 {html_lib.escape(ph)}</a>' if ph else '<span style="color:#64748b;">Brak tel.</span>'
+            addr_html = f'<span>🏠 {html_lib.escape(addr)}</span>' if addr else ""
+            em_html = f'<span>✉️ {html_lib.escape(em)}</span>' if em else ""
+
+            render_html(f"""
+            <div class="dep-card" style="border-left-color:#38bdf8;">
+                <div class="dep-card-header">
+                    <strong style="font-size:14px; color:#ffffff;">👤 {html_lib.escape(acr)}</strong>
+                    <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                        <span class="dep-loc-badge">📦 Depozyty: {active_dep_cnt}</span>
+                        <span class="dep-id-badge">📅 Wizyty: {app_cnt}</span>
+                    </div>
+                </div>
+                <div class="dep-card-body" style="margin-bottom:4px;">
+                    <span>{ph_html}</span>
+                    {addr_html}
+                    {em_html}
+                </div>
+                <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+                    <span style="font-size:11px; color:#94a3b8; font-weight:700;">Auta:</span>
+                    {plates_pills}
+                </div>
+            </div>
+            """)
+
+            with st.expander(f"✏️ Edytuj klienta ({acr})"):
+                ec_ph = st.text_input("Telefon:", value=ph, key=f"{key_prefix}_ed_c_ph_{idx_c}")
+                ec_ad = st.text_input("Adres:", value=addr, key=f"{key_prefix}_ed_c_ad_{idx_c}")
+                ec_em = st.text_input("E-mail:", value=em, key=f"{key_prefix}_ed_c_em_{idx_c}")
+                ec_pl = st.text_input("Numery rejestracyjne (oddzielone przecinkiem):", value=", ".join(pls), key=f"{key_prefix}_ed_c_pl_{idx_c}")
+                if st.button("💾 Zapisz", key=f"{key_prefix}_btn_save_cli_{idx_c}", type="primary"):
+                    c["phone"] = ec_ph.strip()
+                    c["address"] = ec_ad.strip()
+                    c["email"] = ec_em.strip()
+                    parsed_pls = []
+                    for raw_p in ec_pl.split(","):
+                        np = normalize_plate(raw_p)
+                        if np and np not in parsed_pls:
+                            parsed_pls.append(np)
+                    c["plates"] = parsed_pls
+                    save_db(data)
+                    st.success(f"Zapisano zmiany dla {acr}!")
+                    st.rerun()
+    else:
+        st.info("Brak klientów spełniających kryteria.")
 
 def get_deposit_code(dep):
     """Zwraca krótki, czytelny identyfikator depozytu do wydruku i wyszukiwania."""
@@ -852,25 +986,184 @@ def generate_deposit_code(data):
             return cand
         next_num += 1
 
+def _read_dotenv_dict():
+    env_map = {}
+    env_path = os.path.join(BASE_DIR, ".env")
+    if os.path.exists(env_path):
+        try:
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    ln = line.strip()
+                    if ln and not ln.startswith("#") and "=" in ln:
+                        k, v = ln.split("=", 1)
+                        env_map[k.strip()] = v.strip().strip('"').strip("'")
+        except Exception:
+            pass
+    return env_map
+
+def get_smtp_settings(cfg=None):
+    cfg = cfg or {}
+    smtp_cfg = cfg.get("smtp", {})
+    dotenv_vals = _read_dotenv_dict()
+
+    def _pick(cfg_k, env_k, default_v=""):
+        if smtp_cfg.get(cfg_k):
+            return str(smtp_cfg[cfg_k]).strip()
+        try:
+            if env_k in st.secrets:
+                return str(st.secrets[env_k]).strip()
+        except Exception:
+            pass
+        if os.environ.get(env_k):
+            return str(os.environ[env_k]).strip()
+        if dotenv_vals.get(env_k):
+            return str(dotenv_vals[env_k]).strip()
+        return default_v
+
+    host = _pick("host", "SMTP_HOST", "smtp.gmail.com")
+    port_raw = _pick("port", "SMTP_PORT", "587")
+    user = _pick("user", "SMTP_USER", "")
+    pwd = _pick("pass", "SMTP_PASS", "")
+    sender = _pick("from", "EMAIL_FROM", f"4KołaMag Przechowalnia Opon <{user}>" if user else "")
+    try:
+        port = int(port_raw)
+    except Exception:
+        port = 587
+    return {"host": host, "port": port, "user": user, "pass": pwd, "from": sender}
+
+def send_receipt_email_smtp(dep, recipient_email, cfg=None, workshop_header="Wulkanizacja Michał • Tel. 600 223 669"):
+    to_addr = str(recipient_email or "").strip()
+    if not to_addr or "@" not in to_addr:
+        return False, "Podaj poprawny adres e-mail odbiorcy."
+
+    smtp_s = get_smtp_settings(cfg)
+    if not smtp_s["user"] or not smtp_s["pass"]:
+        return False, "Brak skonfigurowanego konta SMTP (ustaw w zakładce Konfiguracja & Słowniki lub użyj przycisku 'Otwórz w poczcie' obok Drukuj)."
+
+    code = get_deposit_code(dep)
+    client = str(dep.get("clientName", "") or "—")
+    plate = str(dep.get("carLicensePlate", "") or "—")
+    phone = str(dep.get("clientPhone", "") or "—")
+    address = str(dep.get("clientAddress", "") or "—")
+    dep_date = str(dep.get("depositDate", date.today().strftime("%Y-%m-%d")))
+    qty = dep.get("quantity", 4)
+    t_size = str(dep.get("tireSize", "") or "Nie podano")
+    t_brand = str(dep.get("tireBrand", "") or "Nie podano")
+    t_season = str(dep.get("tireSeason", "") or "—")
+    t_rim = str(dep.get("tireRimType", "") or "Brak (same opony)")
+    notes = str(dep.get("notes", "") or "Brak uwag")
+
+    subject = f"Pokwitowanie przyjęcia opon do depozytu #{code} ({plate})"
+    plain_body = (
+        f"4KołaMag — Przechowalnia Opon ({workshop_header})\n"
+        f"POKWITOWANIE PRZYJĘCIA OPON DO DEPOZYTU\n\n"
+        f"IDENTYFIKATOR DEPOZYTU: {code}\n"
+        f"----------------------------------------\n"
+        f"Klient / Akronim: {client}\n"
+        f"Nr rejestracyjny: {plate}\n"
+        f"Telefon: {phone}\n"
+        f"Adres: {address}\n"
+        f"Data przyjęcia: {dep_date}\n"
+        f"Przedmiot depozytu: {qty} szt. | Sezon: {t_season} | Rozmiar: {t_size} | Marka: {t_brand} | Felgi: {t_rim}\n"
+        f"Uwagi: {notes}\n\n"
+        f"Prosimy zachować tę wiadomość. Identyfikator {code} służy do sprawnego wydania opon."
+    )
+
+    html_body = f"""
+    <div style="font-family:Segoe UI,Arial,sans-serif; max-width:600px; margin:0 auto; border:2px solid #0f172a; border-radius:6px; padding:18px; background:#ffffff; color:#0f172a;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:10px; margin-bottom:14px;">
+        <div>
+          <div style="font-size:18px; font-weight:900;">🛞 4KołaMag — Przechowalnia Opon</div>
+          <div style="font-size:12px; color:#334155;">{html_lib.escape(workshop_header)}</div>
+          <div style="font-size:13px; font-weight:800; margin-top:6px;">POKWITOWANIE PRZYJĘCIA OPON / KÓŁ DO DEPOZYTU</div>
+        </div>
+        <div style="border:2px solid #0f172a; padding:6px 12px; text-align:center; background:#f8fafc;">
+          <div style="font-size:10px; font-weight:800; color:#334155;">IDENTYFIKATOR</div>
+          <div style="font-size:20px; font-weight:900; color:#000000;">{html_lib.escape(code)}</div>
+        </div>
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:13px;">
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569; width:38%;">Klient / Akronim:</td><td style="padding:6px 8px; border:1px solid #cbd5e1; font-weight:700;">{html_lib.escape(client)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Nr rejestracyjny:</td><td style="padding:6px 8px; border:1px solid #cbd5e1; font-weight:700;">{html_lib.escape(plate)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Telefon / Adres:</td><td style="padding:6px 8px; border:1px solid #cbd5e1;">{html_lib.escape(phone)} • {html_lib.escape(address)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Data przyjęcia:</td><td style="padding:6px 8px; border:1px solid #cbd5e1; font-weight:700;">{html_lib.escape(dep_date)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Opony / Koła:</td><td style="padding:6px 8px; border:1px solid #cbd5e1; font-weight:700;">{qty} szt. • {html_lib.escape(t_season)} • {html_lib.escape(t_size)} • {html_lib.escape(t_brand)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Felgi:</td><td style="padding:6px 8px; border:1px solid #cbd5e1;">{html_lib.escape(t_rim)}</td></tr>
+        <tr><td style="padding:6px 8px; border:1px solid #cbd5e1; color:#475569;">Uwagi:</td><td style="padding:6px 8px; border:1px solid #cbd5e1;">{html_lib.escape(notes)}</td></tr>
+      </table>
+      <div style="margin-top:14px; font-size:11.5px; color:#475569; text-align:center; border-top:1px solid #e2e8f0; padding-top:8px;">
+        Prosimy zachować wiadomość. Identyfikator <strong>{html_lib.escape(code)}</strong> służy do szybkiego wyszukania i wydania opon.
+      </div>
+    </div>
+    """
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = smtp_s["from"] or smtp_s["user"]
+    msg["To"] = to_addr
+    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    try:
+        if smtp_s["port"] == 465:
+            with smtplib.SMTP_SSL(smtp_s["host"], smtp_s["port"], timeout=12) as srv:
+                srv.login(smtp_s["user"], smtp_s["pass"])
+                srv.sendmail(smtp_s["user"], [to_addr], msg.as_string())
+        else:
+            with smtplib.SMTP(smtp_s["host"], smtp_s["port"], timeout=12) as srv:
+                srv.ehlo()
+                srv.starttls()
+                srv.ehlo()
+                srv.login(smtp_s["user"], smtp_s["pass"])
+                srv.sendmail(smtp_s["user"], [to_addr], msg.as_string())
+        return True, f"✅ Wysłano pokwitowanie #{code} na adres {to_addr}!"
+    except Exception as exc:
+        return False, f"Błąd wysyłki SMTP: {exc}"
+
 def build_receipt_html(dep, workshop_header="Wulkanizacja Michał • Tel. 600 223 669"):
     """Buduje dokument HTML pokwitowania przyjęcia depozytu na pół kartki A4 (bez wartości/ceny)."""
-    code = html_lib.escape(get_deposit_code(dep))
-    client = html_lib.escape(str(dep.get("clientName", "") or "—"))
-    phone = html_lib.escape(str(dep.get("clientPhone", "") or "—"))
-    address = html_lib.escape(str(dep.get("clientAddress", "") or "—"))
-    plate = html_lib.escape(str(dep.get("carLicensePlate", "") or "—"))
-    dep_date = html_lib.escape(str(dep.get("depositDate", date.today().strftime("%Y-%m-%d"))))
-    t_size = html_lib.escape(str(dep.get("tireSize", "") or "Nie podano"))
-    t_brand = html_lib.escape(str(dep.get("tireBrand", "") or "Nie podano"))
-    t_season = html_lib.escape(str(dep.get("tireSeason", "") or "—"))
-    t_rim = html_lib.escape(str(dep.get("tireRimType", "") or "Brak (same opony)"))
+    code_raw = get_deposit_code(dep)
+    code = html_lib.escape(code_raw)
+    client_raw = str(dep.get("clientName", "") or "—")
+    client = html_lib.escape(client_raw)
+    phone_raw = str(dep.get("clientPhone", "") or "—")
+    phone = html_lib.escape(phone_raw)
+    address_raw = str(dep.get("clientAddress", "") or "—")
+    address = html_lib.escape(address_raw)
+    plate_raw = str(dep.get("carLicensePlate", "") or "—")
+    plate = html_lib.escape(plate_raw)
+    dep_date_raw = str(dep.get("depositDate", date.today().strftime("%Y-%m-%d")))
+    dep_date = html_lib.escape(dep_date_raw)
+    t_size_raw = str(dep.get("tireSize", "") or "Nie podano")
+    t_size = html_lib.escape(t_size_raw)
+    t_brand_raw = str(dep.get("tireBrand", "") or "Nie podano")
+    t_brand = html_lib.escape(t_brand_raw)
+    t_season_raw = str(dep.get("tireSeason", "") or "—")
+    t_season = html_lib.escape(t_season_raw)
+    t_rim_raw = str(dep.get("tireRimType", "") or "Brak (same opony)")
+    t_rim = html_lib.escape(t_rim_raw)
     qty = dep.get("quantity", 4)
     try:
         qty_str = f"{int(qty)} szt."
     except Exception:
         qty_str = "4 szt."
-    notes = html_lib.escape(str(dep.get("notes", "") or "Brak uwag"))
+    notes_raw = str(dep.get("notes", "") or "Brak uwag")
+    notes = html_lib.escape(notes_raw)
     ws_hdr = html_lib.escape(str(workshop_header))
+
+    email_to = str(dep.get("clientEmail", "") or "").strip()
+    mail_subj = urllib.parse.quote(f"Pokwitowanie depozytu opon #{code_raw} ({plate_raw})")
+    mail_body = urllib.parse.quote(
+        f"4KołaMag — Pokwitowanie przyjęcia opon do depozytu\n"
+        f"IDENTYFIKATOR: {code_raw}\n\n"
+        f"Klient: {client_raw}\n"
+        f"Nr rejestracyjny: {plate_raw}\n"
+        f"Data przyjęcia: {dep_date_raw}\n"
+        f"Opony: {qty_str}, {t_season_raw}, {t_size_raw}, {t_brand_raw}, Felgi: {t_rim_raw}\n"
+        f"Uwagi: {notes_raw}\n\n"
+        f"Identyfikator {code_raw} służy do szybkiego wydania opon."
+    )
+    mailto_href = f"mailto:{html_lib.escape(email_to)}?subject={mail_subj}&body={mail_body}"
 
     return f"""<!DOCTYPE html>
 <html lang="pl">
@@ -896,24 +1189,49 @@ def build_receipt_html(dep, workshop_header="Wulkanizacja Michał • Tel. 600 2
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
     margin-bottom: 10px;
     padding: 8px 12px;
     background: #0f172a;
     color: #ffffff;
     border-radius: 8px;
   }}
+  .toolbar-actions {{
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }}
   .print-btn {{
     background: #0284c7;
     color: #ffffff;
     border: none;
-    padding: 9px 18px;
+    padding: 8px 14px;
     border-radius: 6px;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
     cursor: pointer;
+    text-decoration: none;
+    display: inline-block;
   }}
   .print-btn:hover {{
     background: #0369a1;
+  }}
+  .email-btn {{
+    background: #059669;
+    color: #ffffff !important;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-block;
+  }}
+  .email-btn:hover {{
+    background: #047857;
   }}
   .receipt-sheet {{
     width: 100%;
@@ -1074,8 +1392,11 @@ def build_receipt_html(dep, workshop_header="Wulkanizacja Michał • Tel. 600 2
 </head>
 <body>
   <div class="print-toolbar">
-    <span style="font-size: 13px; font-weight: 700;">📄 Podgląd pokwitowania (format 1/2 kartki A4 • bez wartości)</span>
-    <button class="print-btn" onclick="window.print()">🖨️ Drukuj Pokwitowanie (1/2 A4)</button>
+    <span style="font-size: 13px; font-weight: 700;">📄 Podgląd pokwitowania (1/2 A4 • bez wartości)</span>
+    <div class="toolbar-actions">
+      <a class="email-btn" href="{mailto_href}" target="_top">✉️ E-mail (Poczta)</a>
+      <button class="print-btn" onclick="window.print()">🖨️ Drukuj (1/2 A4)</button>
+    </div>
   </div>
 
   <div class="receipt-sheet">
@@ -1133,18 +1454,60 @@ def build_receipt_html(dep, workshop_header="Wulkanizacja Michał • Tel. 600 2
 </html>"""
 
 def render_deposit_receipt(dep, workshop_header="Wulkanizacja Michał • Tel. 600 223 669", key_suffix="main"):
-    """Wyświetla podgląd pokwitowania z przyciskiem drukowania na pół kartki A4 oraz pobrania HTML."""
+    """Wyświetla podgląd pokwitowania z drukowaniem (1/2 A4), wysyłką e-mail i pobraniem HTML."""
     code = get_deposit_code(dep)
-    rec_html = build_receipt_html(dep, workshop_header)
+
+    # Pasek bezpośredniej wysyłki pokwitowania na e-mail obok drukowania
+    em_c1, em_c2, em_c3 = st.columns([2.2, 1.3, 1.3])
+    with em_c1:
+        email_val = st.text_input(
+            "Adres e-mail klienta:",
+            value=str(dep.get("clientEmail", "") or ""),
+            placeholder="Wpisz e-mail klienta do wysyłki pokwitowania...",
+            key=f"rec_email_in_{code}_{key_suffix}",
+            label_visibility="collapsed"
+        ).strip()
+    with em_c2:
+        send_em_clicked = st.button(
+            "✉️ Wyślij na E-mail",
+            type="primary",
+            use_container_width=True,
+            key=f"btn_send_rec_em_{code}_{key_suffix}"
+        )
+    with em_c3:
+        rec_html = build_receipt_html({**dep, "clientEmail": email_val}, workshop_header)
+        st.download_button(
+            label="⬇️ Pobierz (.html)",
+            data=rec_html.encode("utf-8"),
+            file_name=f"pokwitowanie_{code}.html",
+            mime="text/html",
+            use_container_width=True,
+            key=f"dl_receipt_{code}_{key_suffix}"
+        )
+
+    if send_em_clicked:
+        if email_val and "@" in email_val:
+            dep["clientEmail"] = email_val
+            if "db_data" in globals():
+                upsert_client(
+                    globals()["db_data"],
+                    acronym=dep.get("clientName", ""),
+                    email=email_val,
+                    add_plate=False
+                )
+                save_db(globals()["db_data"])
+        ok, msg_txt = send_receipt_email_smtp(
+            dep,
+            email_val,
+            cfg=globals().get("app_config", {}),
+            workshop_header=workshop_header
+        )
+        if ok:
+            st.success(msg_txt)
+        else:
+            st.warning(msg_txt)
+
     components.html(rec_html, height=540, scrolling=True)
-    st.download_button(
-        label=f"⬇️ Pobierz pokwitowanie {code} do druku (.html)",
-        data=rec_html.encode("utf-8"),
-        file_name=f"pokwitowanie_{code}.html",
-        mime="text/html",
-        use_container_width=True,
-        key=f"dl_receipt_{code}_{key_suffix}"
-    )
 
 def load_db():
     default_db = {"deposits": [], "archive": [], "appointments": [], "clients": []}
@@ -1201,8 +1564,9 @@ def save_config(cfg):
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         if os.path.exists(os.path.join(BASE_DIR, "public")):
+            pub_copy = {k: v for k, v in cfg.items() if k not in ("smtp", "adminPassword", "allowedEmails")}
             with open(PUBLIC_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
+                json.dump(pub_copy, f, ensure_ascii=False, indent=2)
         return True
     except Exception:
         return False
@@ -2086,16 +2450,18 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
 
     st.markdown("---")
 
-    # --- ZAKŁADKI OPERACYJNE: REJESTRACJA, POPRAWA ORAZ ASYSTENT AI ---
-    tab_new, tab_edit, tab_ai, tab_quick, tab_table = st.tabs([
-        "➕ Rejestracja Nowej Wizyty",
-        f"✏️ Popraw / Usuń Wizytę ({len(matching)})",
-        "🤖 Asystent Planowania AI",
-        "⚡ Szukaj Wolnego Terminu",
-        "📋 Tabela Szczegółowa Dnia"
+    # --- ZAKŁADKI OPERACYJNE: REJESTRACJA, POPRAWA, AI, WOLNY TERMIN, WSPÓLNI KLIENCI ---
+    all_clients_shared = db_data.get("clients", [])
+    tab_new, tab_edit, tab_ai, tab_quick, tab_cal_cli, tab_table = st.tabs([
+        "➕ Nowa Wizyta",
+        f"✏️ Popraw / Usuń ({len(matching)})",
+        "🤖 Asystent AI",
+        "⚡ Wolny Termin",
+        f"👥 Klienci ({len(all_clients_shared)})",
+        "📋 Tabela Dnia"
     ])
 
-    # ZAKŁADKA A: REJESTRACJA NOWEJ WIZYTY RĘCZNIE
+    # ZAKŁADKA A: REJESTRACJA NOWEJ WIZYTY RĘCZNIE (ZE WSPÓLNĄ BAZĄ KLIENTÓW)
     with tab_new:
         prefill = st.session_state.get("form_prefill", {})
         if prefill:
@@ -2103,17 +2469,54 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
             pref_d_txt = pref_d.strftime("%Y-%m-%d") if isinstance(pref_d, (date, datetime)) else str(pref_d or "")
             st.info(f"📋 **Wypełniono danymi terminu:** Data: **{pref_d_txt}**, Godz: **{prefill.get('start')}**, Stanowisko: **{prefill.get('station')}**, Usługa: **{prefill.get('service', {}).get('name', 'Wybrana')}**")
 
+        # Szybki wybór ze wspólnej bazy klientów (Depozyty + Kalendarz)
+        cal_cli_opts = ["➕ Wpisz ręcznie / nowy klient"] + [
+            f"{c.get('acronym', '')} | {c.get('phone', '') or 'brak tel.'} | {', '.join(c.get('plates', [])[:3])}"
+            for c in sorted(all_clients_shared, key=lambda x: str(x.get("acronym", "")).lower())
+        ]
+        cal_cli_map = {
+            f"{c.get('acronym', '')} | {c.get('phone', '') or 'brak tel.'} | {', '.join(c.get('plates', [])[:3])}": c
+            for c in all_clients_shared
+        }
+        picked_cal_cli_lbl = st.selectbox(
+            "👤 Podpowiedź ze wspólnej bazy klientów (opcjonalnie):",
+            options=cal_cli_opts,
+            key="cal_shared_cli_picker"
+        )
+        picked_cal_cli = cal_cli_map.get(picked_cal_cli_lbl)
+
+        # Informacja, jeśli wybrany klient ma aktywne opony w przechowalni!
+        if picked_cal_cli:
+            cli_acr_low = str(picked_cal_cli.get("acronym", "")).strip().lower()
+            cli_deps = [d for d in db_data.get("deposits", []) if str(d.get("clientName", "")).strip().lower() == cli_acr_low]
+            if cli_deps:
+                dep_summaries = [
+                    f"**{d.get('location')}** ({d.get('carLicensePlate')} • {d.get('tireSize') or 'opony'} {d.get('tireBrand') or ''} • #{get_deposit_code(d)})"
+                    for d in cli_deps
+                ]
+                st.success(f"📦 Klient ma opony w magazynie: " + " | ".join(dep_summaries))
+
+        def_plate_val = prefill.get("plate", "")
+        def_client_val = prefill.get("client", "")
+        def_phone_val = prefill.get("phone", "")
+        if picked_cal_cli:
+            def_client_val = str(picked_cal_cli.get("acronym", ""))
+            def_phone_val = str(picked_cal_cli.get("phone", "") or "")
+            pls_c = picked_cal_cli.get("plates", [])
+            if pls_c:
+                def_plate_val = pls_c[0]
+
         with st.form("manual_appointment_form"):
             fa0, fa1, fa2 = st.columns([1, 1, 1])
             init_date = prefill.get("date") if prefill.get("date") else st.session_state["cal_date"]
             if not isinstance(init_date, date):
                 init_date = date.today()
             a_date = fa0.date_input("Data wizyty *:", value=init_date)
-            a_plate = fa1.text_input("Numer Rejestracyjny *", value=prefill.get("plate", "")).upper().strip()
-            a_client = fa2.text_input("Akronim / Imię Klienta *", value=prefill.get("client", ""), placeholder="np. Nowak")
+            a_plate = fa1.text_input("Numer Rejestracyjny *", value=def_plate_val).upper().strip()
+            a_client = fa2.text_input("Akronim / Imię Klienta *", value=def_client_val, placeholder="np. Nowak")
 
             fa3, fa4, fa5 = st.columns(3)
-            a_phone = fa3.text_input("Telefon kontaktowy", placeholder="np. 600 123 456")
+            a_phone = fa3.text_input("Telefon kontaktowy", value=def_phone_val, placeholder="np. 600 123 456")
 
             services = app_config.get("services", [])
             srv_opts = {f"{s.get('name')} - {s.get('price')} zł ({s.get('durationMinutes')} min)": s for s in services}
@@ -2171,6 +2574,7 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
                         "status": "planned"
                     }
                     db_data["appointments"].append(new_app)
+                    upsert_client(db_data, acronym=a_client, phone=a_phone, plate=a_plate, add_plate=True)
                     save_db(db_data)
                     st.session_state["cal_date"] = a_date
                     st.session_state["form_prefill"] = {}
@@ -2231,6 +2635,7 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
                         target_app["startTime"] = new_start
                         target_app["endTime"] = new_end
                         target_app["price"] = float(new_price)
+                        upsert_client(db_data, acronym=new_client, phone=new_phone, plate=new_plate, add_plate=True)
                         save_db(db_data)
                         st.success("✅ Pomyślnie zaktualizowano dane wizyty!")
                         st.rerun()
@@ -2269,6 +2674,14 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
         if ac_c1.button("✨ Wykonaj polecenie dla Agenta", type="primary", use_container_width=True):
             res = parse_ai_prompt(cmd_val, db_data.get("appointments", []), app_config)
             if res and res.get("slot"):
+                # Automatyczne uzupełnienie brakujących danych ze wspólnej bazy klientów
+                m_cli = find_matching_client(all_clients_shared, res.get("client", ""), "", res.get("plate", ""))
+                if m_cli:
+                    if not res.get("plate") and m_cli.get("plates"):
+                        res["plate"] = m_cli["plates"][0]
+                    if (not res.get("client") or res.get("client") == "KLIENT") and m_cli.get("acronym"):
+                        res["client"] = m_cli["acronym"]
+                    res["phone"] = m_cli.get("phone", "")
                 st.session_state["ai_proposed_visit"] = res
             else:
                 req_d = res.get("requested_date", date.today()).strftime("%Y-%m-%d") if res else ""
@@ -2291,7 +2704,7 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
             prop_c1, prop_c2, prop_c3 = st.columns(3)
             final_plate = prop_c1.text_input("Numer rejestracyjny:", value=prop.get("plate", ""), key="ai_final_plate").upper().strip()
             final_client = prop_c2.text_input("Akronim / Klient:", value=prop.get("client", "KLIENT"), key="ai_final_client").strip()
-            final_phone = prop_c3.text_input("Telefon (opcjonalnie):", value="", key="ai_final_phone").strip()
+            final_phone = prop_c3.text_input("Telefon (opcjonalnie):", value=prop.get("phone", ""), key="ai_final_phone").strip()
 
             prop_save_c1, prop_save_c2 = st.columns([1, 1])
             if prop_save_c1.button("✓ Zapisz i dodaj tę wizytę do kalendarza", type="primary", use_container_width=True):
@@ -2311,6 +2724,7 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
                     "status": "planned"
                 }
                 db_data["appointments"].append(new_app)
+                upsert_client(db_data, acronym=final_client, phone=final_phone, plate=final_plate, add_plate=True)
                 save_db(db_data)
                 st.session_state["ai_proposed_visit"] = None
                 st.session_state["cal_date"] = datetime.strptime(pslot["date"], "%Y-%m-%d").date()
@@ -2384,6 +2798,7 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
                         "status": "planned"
                     }
                     db_data["appointments"].append(new_app)
+                    upsert_client(db_data, acronym=quick_client, phone=quick_phone, plate=quick_plate, add_plate=True)
                     save_db(db_data)
                     st.session_state["cal_date"] = datetime.strptime(fs["date"], "%Y-%m-%d").date()
                     st.session_state["admin_found_slot"] = None
@@ -2399,9 +2814,13 @@ elif active_page == "admin_cal" and st.session_state["authenticated"]:
                     "service": so
                 }
                 st.session_state["cal_date"] = datetime.strptime(fs["date"], "%Y-%m-%d").date()
-                st.success(f"✅ Wypełniono formularz danymi na {fs['date']} godz. {fs['startTime']}. Przejdź do pierwszej zakładki '➕ Rejestracja Nowej Wizyty'.")
+                st.success(f"✅ Wypełniono formularz danymi na {fs['date']} godz. {fs['startTime']}. Przejdź do pierwszej zakładki '➕ Nowa Wizyta'.")
 
-    # ZAKŁADKA E: PEŁNA TABELA DLA DNIA
+    # ZAKŁADKA E: WSPÓLNA BAZA KLIENTÓW
+    with tab_cal_cli:
+        render_clients_directory(db_data, key_prefix="cal")
+
+    # ZAKŁADKA F: PEŁNA TABELA DLA DNIA
     with tab_table:
         if matching:
             df_apps = pd.DataFrame(matching)
@@ -2448,37 +2867,34 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
         aging = [d for d in deposits if calculate_days(d.get("depositDate", "")) >= 180]
         count_aging = len(aging)
 
-        # Kompaktowe aktywne filtry w dwóch wąskich poziomych liniach (czytelne na telefonie)
+        # Wąskie, małe kafelki filtrów w JEDNEJ LINII
         cur_f = st.session_state.get("dep_loc_filter", "Wszystkie")
-        k1, k2, k3 = st.columns(3)
+        k1, k2, k3, k4, k5 = st.columns(5)
         with k1:
-            st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
+            st.markdown('<span class="keep-inline-compact"></span>', unsafe_allow_html=True)
             lbl_all = f"● Wszystkie ({count_all})" if cur_f == "Wszystkie" else f"Wszystkie ({count_all})"
-            if st.button(lbl_all, key="kpi_dep_all", use_container_width=True, type="primary" if cur_f == "Wszystkie" else "secondary"):
+            if st.button(lbl_all, key="kpi_dep_all", type="primary" if cur_f == "Wszystkie" else "secondary"):
                 st.session_state["dep_loc_filter"] = "Wszystkie"
                 st.rerun()
         with k2:
             lbl_w = f"● Wiata ({count_wiata})" if cur_f == "wiata" else f"Wiata ({count_wiata})"
-            if st.button(lbl_w, key="kpi_dep_wiata", use_container_width=True, type="primary" if cur_f == "wiata" else "secondary"):
+            if st.button(lbl_w, key="kpi_dep_wiata", type="primary" if cur_f == "wiata" else "secondary"):
                 st.session_state["dep_loc_filter"] = "wiata"
                 st.rerun()
         with k3:
-            lbl_ag = f"● >180d ({count_aging})" if cur_f == "aging" else f">180d ({count_aging})"
-            if st.button(lbl_ag, key="kpi_dep_aging", use_container_width=True, type="primary" if cur_f == "aging" else "secondary"):
-                st.session_state["dep_loc_filter"] = "aging"
-                st.rerun()
-
-        k4, k5 = st.columns(2)
-        with k4:
-            st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
             lbl_td = f"● Tdół ({count_tdol})" if cur_f == "Tdół" else f"Tdół ({count_tdol})"
-            if st.button(lbl_td, key="kpi_dep_tdol", use_container_width=True, type="primary" if cur_f == "Tdół" else "secondary"):
+            if st.button(lbl_td, key="kpi_dep_tdol", type="primary" if cur_f == "Tdół" else "secondary"):
                 st.session_state["dep_loc_filter"] = "Tdół"
                 st.rerun()
-        with k5:
+        with k4:
             lbl_tg = f"● Tgóra ({count_tgora})" if cur_f == "Tgóra" else f"Tgóra ({count_tgora})"
-            if st.button(lbl_tg, key="kpi_dep_tgora", use_container_width=True, type="primary" if cur_f == "Tgóra" else "secondary"):
+            if st.button(lbl_tg, key="kpi_dep_tgora", type="primary" if cur_f == "Tgóra" else "secondary"):
                 st.session_state["dep_loc_filter"] = "Tgóra"
+                st.rerun()
+        with k5:
+            lbl_ag = f"● >180d ({count_aging})" if cur_f == "aging" else f">180d ({count_aging})"
+            if st.button(lbl_ag, key="kpi_dep_aging", type="primary" if cur_f == "aging" else "secondary"):
+                st.session_state["dep_loc_filter"] = "aging"
                 st.rerun()
 
         # Wyszukiwarka + tryb widoku
@@ -2596,25 +3012,119 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     </div>
                     """)
 
-                    # Małe przyciski przy rekordzie W JEDNEJ LINII na telefonie i PC
-                    ac1, ac2 = st.columns(2)
+                    # 3 małe, wąskie przyciski przy rekordzie W JEDNEJ LINII: Pokwitowanie | Edytuj | Wydaj
+                    ac1, ac2, ac3 = st.columns(3)
                     with ac1:
-                        st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
-                        if st.button(f"🖨️ Pokwitowanie #{get_deposit_code(d)}", key=f"btn_rec_{dep_id}_{idx_d}", use_container_width=True):
+                        st.markdown('<span class="keep-inline-compact"></span>', unsafe_allow_html=True)
+                        if st.button("🖨️ Pokwitowanie", key=f"btn_rec_{dep_id}_{idx_d}"):
                             st.session_state["dep_receipt_id"] = dep_id
+                            st.session_state["dep_edit_id"] = None
                             st.session_state["dep_confirm_release_id"] = None
                             st.rerun()
                     with ac2:
-                        if st.button(f"✅ Wydaj ({d.get('carLicensePlate', '')})", key=f"btn_rel_{dep_id}_{idx_d}", use_container_width=True, type="primary"):
-                            st.session_state["dep_confirm_release_id"] = dep_id
+                        if st.button("✏️ Edytuj", key=f"btn_ed_{dep_id}_{idx_d}"):
+                            st.session_state["dep_edit_id"] = dep_id
+                            st.session_state["dep_receipt_id"] = None
+                            st.session_state["dep_confirm_release_id"] = None
                             st.rerun()
+                    with ac3:
+                        if st.button("✅ Wydaj", key=f"btn_rel_{dep_id}_{idx_d}", type="primary"):
+                            st.session_state["dep_confirm_release_id"] = dep_id
+                            st.session_state["dep_edit_id"] = None
+                            st.rerun()
+
+                    # Formularz szybkiej edycji depozytu (gdy kliknięto Edytuj przy tym rekordzie)
+                    if st.session_state.get("dep_edit_id") == dep_id:
+                        with st.form(f"edit_dep_form_{dep_id}_{idx_d}"):
+                            st.markdown(f"**✏️ Edycja depozytu `#{get_deposit_code(d)}`**")
+                            ed1, ed2, ed3 = st.columns(3)
+                            ed_cli = ed1.text_input("Klient / Akronim *:", value=str(d.get("clientName", "")))
+                            ed_pl = ed2.text_input("Nr Rejestracyjny *:", value=str(d.get("carLicensePlate", ""))).upper().strip()
+                            ed_ph = ed3.text_input("Telefon:", value=str(d.get("clientPhone", "") or ""))
+
+                            ed4, ed5 = st.columns(2)
+                            ed_addr = ed4.text_input("Adres:", value=str(d.get("clientAddress", "") or ""))
+                            ed_em = ed5.text_input("E-mail:", value=str(d.get("clientEmail", "") or ""))
+
+                            ed6, ed7, ed8 = st.columns(3)
+                            ed_size = ed6.text_input("Rozmiar opon:", value=str(d.get("tireSize", "") or ""))
+                            ed_brand = ed7.text_input("Marka / Model:", value=str(d.get("tireBrand", "") or ""))
+                            season_opts = ["Zimowe", "Letnie", "Całoroczne"]
+                            cur_seas = str(d.get("tireSeason", "Zimowe"))
+                            ed_seas = ed8.selectbox("Sezon:", season_opts, index=season_opts.index(cur_seas) if cur_seas in season_opts else 0)
+
+                            ed9, ed10, ed11 = st.columns(3)
+                            rim_opts = ["Brak (same opony)", "Aluminiowe", "Stalowe", "Brak"]
+                            cur_rim = str(d.get("tireRimType", "Brak (same opony)"))
+                            ed_rim = ed9.selectbox("Felgi:", rim_opts, index=rim_opts.index(cur_rim) if cur_rim in rim_opts else 0)
+                            try:
+                                cur_qty_v = int(d.get("quantity", 4))
+                            except Exception:
+                                cur_qty_v = 4
+                            ed_qty = ed10.number_input("Sztuki:", min_value=1, max_value=12, value=cur_qty_v)
+                            loc_opts = ["wiata", "Tdół", "Tgóra"]
+                            cur_loc_v = str(d.get("location", "wiata"))
+                            loc_idx = 0
+                            for li, lo in enumerate(loc_opts):
+                                if lo.lower() == cur_loc_v.lower():
+                                    loc_idx = li
+                                    break
+                            ed_loc = ed11.selectbox("Lokalizacja:", loc_opts, index=loc_idx)
+
+                            ed12, ed13 = st.columns(2)
+                            try:
+                                cur_dt = datetime.strptime(str(d.get("depositDate", "")), "%Y-%m-%d").date()
+                            except Exception:
+                                cur_dt = date.today()
+                            ed_date = ed12.date_input("Data przyjęcia:", value=cur_dt)
+                            ed_price = ed13.number_input("Cena (PLN):", value=float(d.get("price", 140)), step=10.0)
+                            ed_notes = st.text_area("Uwagi:", value=str(d.get("notes", "") or ""), height=60)
+
+                            eb1, eb2 = st.columns(2)
+                            save_ed_dep = eb1.form_submit_button("💾 Zapisz poprawki", type="primary")
+                            cancel_ed_dep = eb2.form_submit_button("✕ Anuluj")
+
+                            if save_ed_dep:
+                                if not ed_cli.strip() or not ed_pl:
+                                    st.error("Klient i Nr Rejestracyjny są wymagane.")
+                                else:
+                                    d["clientName"] = ed_cli.strip()
+                                    d["carLicensePlate"] = normalize_plate(ed_pl)
+                                    d["clientPhone"] = ed_ph.strip()
+                                    d["clientAddress"] = ed_addr.strip()
+                                    d["clientEmail"] = ed_em.strip()
+                                    d["tireSize"] = ed_size.strip()
+                                    d["tireBrand"] = ed_brand.strip()
+                                    d["tireSeason"] = ed_seas
+                                    d["tireRimType"] = ed_rim
+                                    d["quantity"] = int(ed_qty)
+                                    d["location"] = ed_loc
+                                    d["depositDate"] = ed_date.strftime("%Y-%m-%d")
+                                    d["price"] = float(ed_price)
+                                    d["notes"] = ed_notes.strip()
+                                    upsert_client(
+                                        db_data,
+                                        acronym=d["clientName"],
+                                        phone=d["clientPhone"],
+                                        address=d["clientAddress"],
+                                        email=d["clientEmail"],
+                                        plate=d["carLicensePlate"],
+                                        add_plate=True
+                                    )
+                                    save_db(db_data)
+                                    st.session_state["dep_edit_id"] = None
+                                    st.success(f"✅ Zapisano zmiany dla depozytu #{get_deposit_code(d)}!")
+                                    st.rerun()
+                            if cancel_ed_dep:
+                                st.session_state["dep_edit_id"] = None
+                                st.rerun()
 
                     if st.session_state.get("dep_confirm_release_id") == dep_id:
                         st.warning(f"⚠️ Wydać depozyt **#{get_deposit_code(d)}** ({d.get('carLicensePlate')})?")
                         cf1, cf2 = st.columns(2)
                         with cf1:
-                            st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
-                            if st.button("✓ TAK, wydaj", key=f"btn_rel_yes_{dep_id}_{idx_d}", type="primary", use_container_width=True):
+                            st.markdown('<span class="keep-inline-compact"></span>', unsafe_allow_html=True)
+                            if st.button("✓ TAK, wydaj", key=f"btn_rel_yes_{dep_id}_{idx_d}", type="primary"):
                                 d["status"] = "released"
                                 d["releaseDate"] = date.today().strftime("%Y-%m-%d")
                                 d["daysStored"] = days_val
@@ -2627,7 +3137,7 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                                 st.success(f"✅ Wydano opony dla {d.get('carLicensePlate')}!")
                                 st.rerun()
                         with cf2:
-                            if st.button("✕ Anuluj", key=f"btn_rel_no_{dep_id}_{idx_d}", use_container_width=True):
+                            if st.button("✕ Anuluj", key=f"btn_rel_no_{dep_id}_{idx_d}"):
                                 st.session_state["dep_confirm_release_id"] = None
                                 st.rerun()
             else:
@@ -3002,66 +3512,10 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
             st.info("Archiwum jest puste.")
 
     # ----------------------------------------------------------
-    # ZAKŁADKA 4: KARTOTEKA KLIENTÓW
+    # ZAKŁADKA 4: WSPÓLNA KARTOTEKA KLIENTÓW (DEPOZYTY + KALENDARZ)
     # ----------------------------------------------------------
     with tab_kli:
-        cli_q = st.text_input("🔍 Szukaj klienta (Akronim, Telefon, Adres, Nr Rej.):", "", key="cli_search_q").lower().strip()
-        cli_filtered = [
-            c for c in sorted(clients, key=lambda x: str(x.get("acronym", "")).lower())
-            if cli_q in f"{c.get('acronym','')} {c.get('phone','')} {c.get('address','')} {c.get('email','')} {' '.join(c.get('plates',[]))}".lower()
-        ]
-        if cli_filtered:
-            for idx_c, c in enumerate(cli_filtered):
-                acr = str(c.get("acronym", ""))
-                ph = str(c.get("phone", "") or "")
-                addr = str(c.get("address", "") or "")
-                em = str(c.get("email", "") or "")
-                pls = c.get("plates", [])
-                active_cnt = sum(1 for d in deposits if str(d.get("clientName", "")).strip().lower() == acr.lower())
-
-                plates_pills = " ".join([f'<span class="dep-plate-badge" style="font-size:11px; padding:1px 6px;">{html_lib.escape(p)}</span>' for p in pls]) or '<span style="color:#64748b;">Brak aut</span>'
-                ph_html = f'<a href="tel:{html_lib.escape(ph)}" class="dep-phone-link">📞 {html_lib.escape(ph)}</a>' if ph else '<span style="color:#64748b;">Brak tel.</span>'
-                addr_html = f'<span>🏠 {html_lib.escape(addr)}</span>' if addr else ""
-                em_html = f'<span>✉️ {html_lib.escape(em)}</span>' if em else ""
-
-                render_html(f"""
-                <div class="dep-card" style="border-left-color:#38bdf8;">
-                    <div class="dep-card-header">
-                        <strong style="font-size:14px; color:#ffffff;">👤 {html_lib.escape(acr)}</strong>
-                        <span class="dep-loc-badge">📦 Depozyty: {active_cnt}</span>
-                    </div>
-                    <div class="dep-card-body" style="margin-bottom:4px;">
-                        <span>{ph_html}</span>
-                        {addr_html}
-                        {em_html}
-                    </div>
-                    <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
-                        <span style="font-size:11px; color:#94a3b8; font-weight:700;">Auta:</span>
-                        {plates_pills}
-                    </div>
-                </div>
-                """)
-
-                with st.expander(f"✏️ Edytuj klienta ({acr})"):
-                    ec_ph = st.text_input("Telefon:", value=ph, key=f"ed_c_ph_{idx_c}")
-                    ec_ad = st.text_input("Adres:", value=addr, key=f"ed_c_ad_{idx_c}")
-                    ec_em = st.text_input("E-mail:", value=em, key=f"ed_c_em_{idx_c}")
-                    ec_pl = st.text_input("Numery rejestracyjne (przecinek):", value=", ".join(pls), key=f"ed_c_pl_{idx_c}")
-                    if st.button("💾 Zapisz", key=f"btn_save_cli_{idx_c}", type="primary"):
-                        c["phone"] = ec_ph.strip()
-                        c["address"] = ec_ad.strip()
-                        c["email"] = ec_em.strip()
-                        parsed_pls = []
-                        for raw_p in ec_pl.split(","):
-                            np = normalize_plate(raw_p)
-                            if np and np not in parsed_pls:
-                                parsed_pls.append(np)
-                        c["plates"] = parsed_pls
-                        save_db(db_data)
-                        st.success(f"Zapisano zmiany dla {acr}!")
-                        st.rerun()
-        else:
-            st.info("Brak klientów w kartotece.")
+        render_clients_directory(db_data, key_prefix="dep")
 
 
 # ==========================================================
@@ -3152,6 +3606,16 @@ elif active_page == "config" and st.session_state["authenticated"]:
     emails_txt = ", ".join(curr_emails_val) if isinstance(curr_emails_val, list) else str(curr_emails_val)
     cfg_emails = st.text_area("Uprawnione adresy e-mail pracowników (rozdzielone przecinkami):", value=emails_txt)
 
+    st.markdown("---")
+    st.subheader("✉️ Ustawienia wysyłki pokwitowań E-mail (SMTP)")
+    cur_smtp = get_smtp_settings(app_config)
+    sm1, sm2 = st.columns([3, 1])
+    smtp_host_in = sm1.text_input("Serwer SMTP (host):", value=cur_smtp.get("host", "smtp.gmail.com"))
+    smtp_port_in = sm2.number_input("Port SMTP:", value=int(cur_smtp.get("port", 587)), step=1)
+    sm3, sm4 = st.columns(2)
+    smtp_user_in = sm3.text_input("Login / E-mail nadawcy:", value=cur_smtp.get("user", ""))
+    smtp_pass_in = sm4.text_input("Hasło / Hasło aplikacji SMTP:", value=cur_smtp.get("pass", ""), type="password")
+
     if st.button("💾 Zapisz Całą Konfigurację i Słowniki", type="primary", use_container_width=True):
         new_services_list = []
         for _, r in edited_srv_df.iterrows():
@@ -3182,9 +3646,15 @@ elif active_page == "config" and st.session_state["authenticated"]:
         app_config["publicHeader"] = cfg_hdr.strip()
         parsed_e = [x.strip().lower() for x in cfg_emails.split(",") if x.strip()]
         app_config["allowedEmails"] = parsed_e
+        app_config["smtp"] = {
+            "host": smtp_host_in.strip(),
+            "port": int(smtp_port_in),
+            "user": smtp_user_in.strip(),
+            "pass": smtp_pass_in.strip()
+        }
 
         if save_config(app_config):
-            st.success("✅ Pomyślnie zapisano wszystkie zmiany w konfiguracji, słowniku usług i godzinach pracy!")
+            st.success("✅ Pomyślnie zapisano wszystkie zmiany w konfiguracji, słowniku usług, SMTP i godzinach pracy!")
             st.rerun()
         else:
             st.error("Błąd podczas zapisywania konfiguracji do pliku.")
