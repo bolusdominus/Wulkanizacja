@@ -2100,16 +2100,17 @@ if not st.session_state["authenticated"] and st.session_state["show_login_modal"
             st.rerun()
     st.markdown("---")
 
-# --- NAWIGACJA PO ZALOGOWANIU: TYLKO 2 PRZYCISKI W JEDNEJ LINII (TERMINARZ / DEPOZYTY) ---
+# --- NAWIGACJA PO ZALOGOWANIU: 1 LINIA (TERMINARZ | DEPOZYTY | ⚙️ | 🚪) ---
 if st.session_state["authenticated"]:
     curr_pg = st.session_state.get("current_nav_page", "deposits")
     is_cal_active = (curr_pg == "admin_cal")
     is_dep_active = (curr_pg == "deposits")
+    is_cfg_active = (curr_pg == "config")
 
-    top_c1, top_c2 = st.columns(2)
+    top_c1, top_c2, top_c3, top_c4 = st.columns([2.2, 2.2, 0.7, 0.7])
     with top_c1:
         st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
-        cal_lbl = "● 📅 Terminarz wizyt" if is_cal_active else "📅 Terminarz wizyt"
+        cal_lbl = "● 📅 Terminarz" if is_cal_active else "📅 Terminarz"
         if st.button(cal_lbl, key="top_switch_cal", use_container_width=True, type="primary" if is_cal_active else "secondary"):
             st.session_state["current_nav_page"] = "admin_cal"
             st.rerun()
@@ -2117,6 +2118,17 @@ if st.session_state["authenticated"]:
         dep_lbl = "● 📦 Depozyty" if is_dep_active else "📦 Depozyty"
         if st.button(dep_lbl, key="top_switch_dep", use_container_width=True, type="primary" if is_dep_active else "secondary"):
             st.session_state["current_nav_page"] = "deposits"
+            st.rerun()
+    with top_c3:
+        if st.button("⚙️", key="top_switch_cfg", help="Konfiguracja, Słowniki i SMTP", use_container_width=True, type="primary" if is_cfg_active else "secondary"):
+            st.session_state["current_nav_page"] = "config"
+            st.rerun()
+    with top_c4:
+        if st.button("🚪", key="top_btn_logout", help="Wyloguj się", use_container_width=True):
+            st.session_state["authenticated"] = False
+            st.session_state["logged_user"] = ""
+            st.session_state["show_login_modal"] = False
+            st.session_state["current_nav_page"] = "public_cal"
             st.rerun()
 
     # Schowany pasek boczny (tylko opcje administracyjne i wylogowanie)
@@ -3172,6 +3184,11 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     else:
                         dep_type_cls = "dep-type-allseason"
 
+                    paid_upfront_b = bool(d.get("paidUpfront", False))
+                    wants_inv_b = bool(d.get("wantsInvoice", False))
+                    pay_badge_html = '<span style="background:rgba(16,185,129,0.16); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">💳 Zapłacono z góry</span>' if paid_upfront_b else ""
+                    inv_badge_html = '<span style="background:rgba(245,158,11,0.16); color:#fcd34d; border:1px solid rgba(245,158,11,0.35); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">🧾 Faktura</span>' if wants_inv_b else ""
+
                     render_html(f"""
                     <div class="dep-card {dep_type_cls} {'dep-aging' if is_old else ''}">
                         <div class="dep-card-header">
@@ -3191,6 +3208,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                             <span>🛞 <strong>{qty_txt}</strong> • {t_size} • {t_brand}</span>
                             <span>{season_icon} {t_season} • Felgi: {t_rim}</span>
                             <span style="color:#34d399; font-weight:700;">💰 {price_val} zł</span>
+                            {pay_badge_html}
+                            {inv_badge_html}
                         </div>
                         {notes_html}
                     </div>
@@ -3262,6 +3281,9 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                                 cur_dt = date.today()
                             ed_date = ed12.date_input("Data przyjęcia:", value=cur_dt)
                             ed_price = ed13.number_input("Cena (PLN):", value=float(d.get("price", 140)), step=10.0)
+                            ed_chk1, ed_chk2 = st.columns(2)
+                            ed_paid_upfront = ed_chk1.checkbox("💳 Zapłacono z góry", value=bool(d.get("paidUpfront", False)))
+                            ed_wants_inv = ed_chk2.checkbox("🧾 Faktura", value=bool(d.get("wantsInvoice", False)))
                             ed_notes = st.text_area("Uwagi:", value=str(d.get("notes", "") or ""), height=60)
 
                             eb1, eb2 = st.columns(2)
@@ -3285,6 +3307,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                                     d["location"] = ed_loc
                                     d["depositDate"] = ed_date.strftime("%Y-%m-%d")
                                     d["price"] = float(ed_price)
+                                    d["paidUpfront"] = bool(ed_paid_upfront)
+                                    d["wantsInvoice"] = bool(ed_wants_inv)
                                     d["notes"] = ed_notes.strip()
                                     upsert_client(
                                         db_data,
@@ -3312,6 +3336,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                                 d["status"] = "released"
                                 d["releaseDate"] = date.today().strftime("%Y-%m-%d")
                                 d["daysStored"] = days_val
+                                d["settled"] = bool(d.get("paidUpfront", False))
+                                d["invoiced"] = bool(d.get("invoiced", False))
                                 db_data["deposits"] = [x for x in deposits if x.get("id") != dep_id]
                                 db_data["archive"].insert(0, d)
                                 save_db(db_data)
@@ -3421,6 +3447,10 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                 "location": payload["location"],
                 "depositDate": payload["depositDate"],
                 "price": payload["price"],
+                "paidUpfront": bool(payload.get("paidUpfront", False)),
+                "wantsInvoice": bool(payload.get("wantsInvoice", False)),
+                "settled": bool(payload.get("paidUpfront", False)),
+                "invoiced": False,
                 "notes": payload["notes"],
                 "status": "active"
             }
@@ -3502,6 +3532,10 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
         t_date = t7.date_input("Data przyjęcia", key="in_date")
         t_price = t8.number_input("Cena (PLN — bez druku na pokwitowaniu)", step=10, key="in_price")
 
+        t_chk1, t_chk2 = st.columns(2)
+        t_paid_upfront = t_chk1.checkbox("💳 Zapłacono z góry", value=False, key="in_paid_upfront")
+        t_wants_invoice = t_chk2.checkbox("🧾 Faktura (do zafakturowania w programie magazynowym)", value=False, key="in_wants_invoice")
+
         t_notes = st.text_area("Uwagi (drukowane na pokwitowaniu)", key="in_notes", height=60)
 
         dialog_decorator = getattr(st, "dialog", getattr(st, "experimental_dialog", None))
@@ -3537,6 +3571,8 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     "location": t_loc,
                     "depositDate": t_date.strftime("%Y-%m-%d"),
                     "price": float(t_price),
+                    "paidUpfront": bool(t_paid_upfront),
+                    "wantsInvoice": bool(t_wants_invoice),
                     "notes": str(t_notes or "").strip()
                 }
                 if active_cli_obj:
@@ -3657,13 +3693,41 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
     # ----------------------------------------------------------
     with tab_arch:
         if archive:
+            if "arch_filter_mode" not in st.session_state:
+                st.session_state["arch_filter_mode"] = "all"
+            cnt_arch_all = len(archive)
+            cnt_arch_unsettled = sum(1 for a in archive if not bool(a.get("settled", False)))
+            cnt_arch_to_inv = sum(1 for a in archive if bool(a.get("wantsInvoice", False)) and not bool(a.get("invoiced", False)))
+
+            af1, af2, af3 = st.columns(3)
+            cur_af = st.session_state["arch_filter_mode"]
+            with af1:
+                st.markdown('<span class="keep-inline-compact"></span>', unsafe_allow_html=True)
+                if st.button(f"{'● ' if cur_af == 'all' else ''}Wszystkie ({cnt_arch_all})", key="arch_f_all", type="primary" if cur_af == "all" else "secondary"):
+                    st.session_state["arch_filter_mode"] = "all"
+                    st.rerun()
+            with af2:
+                if st.button(f"{'● ' if cur_af == 'unsettled' else ''}⏳ Do rozliczenia ({cnt_arch_unsettled})", key="arch_f_unsettled", type="primary" if cur_af == "unsettled" else "secondary"):
+                    st.session_state["arch_filter_mode"] = "unsettled"
+                    st.rerun()
+            with af3:
+                if st.button(f"{'● ' if cur_af == 'to_invoice' else ''}🧾 Do faktury ({cnt_arch_to_inv})", key="arch_f_to_inv", type="primary" if cur_af == "to_invoice" else "secondary"):
+                    st.session_state["arch_filter_mode"] = "to_invoice"
+                    st.rerun()
+
             arch_q = st.text_input("🔍 Szukaj w archiwum (ID, rejestracja, klient, telefon):", "", key="arch_search").lower().strip()
-            arch_filtered = [
-                a for a in archive
-                if arch_q in f"{get_deposit_code(a)} {a.get('carLicensePlate','')} {a.get('clientName','')} {a.get('clientPhone','')} {a.get('tireSize','')} {a.get('tireBrand','')}".lower()
-            ]
+            arch_filtered = []
+            for a in archive:
+                if cur_af == "unsettled" and bool(a.get("settled", False)):
+                    continue
+                if cur_af == "to_invoice" and not (bool(a.get("wantsInvoice", False)) and not bool(a.get("invoiced", False))):
+                    continue
+                if arch_q in f"{get_deposit_code(a)} {a.get('carLicensePlate','')} {a.get('clientName','')} {a.get('clientPhone','')} {a.get('tireSize','')} {a.get('tireBrand','')}".lower():
+                    arch_filtered.append(a)
+
             if arch_filtered:
-                for a in arch_filtered:
+                for idx_a, a in enumerate(arch_filtered):
+                    a_id = str(a.get("id", f"arch_{idx_a}"))
                     a_code = html_lib.escape(get_deposit_code(a))
                     a_plate = html_lib.escape(str(a.get("carLicensePlate", "—")))
                     a_cli = html_lib.escape(str(a.get("clientName", "—")))
@@ -3673,8 +3737,28 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                     a_dep_d = html_lib.escape(str(a.get("depositDate", "—")))
                     a_rel_d = html_lib.escape(str(a.get("releaseDate", "—")))
                     a_loc = html_lib.escape(str(a.get("location", "—")))
+                    a_price = a.get("price", 0)
+                    a_paid_up = bool(a.get("paidUpfront", False))
+                    a_wants_inv = bool(a.get("wantsInvoice", False))
+                    a_settled = bool(a.get("settled", False))
+                    a_invoiced = bool(a.get("invoiced", False))
+
+                    badges_a = []
+                    if a_paid_up:
+                        badges_a.append('<span style="background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.3); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">💳 Z góry</span>')
+                    if a_settled:
+                        badges_a.append('<span style="background:rgba(34,197,94,0.18); color:#86efac; border:1px solid rgba(34,197,94,0.4); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">✅ Rozliczono</span>')
+                    else:
+                        badges_a.append('<span style="background:rgba(239,68,68,0.14); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">⏳ Nierozliczono</span>')
+                    if a_wants_inv:
+                        if a_invoiced:
+                            badges_a.append('<span style="background:rgba(56,189,248,0.18); color:#7dd3fc; border:1px solid rgba(56,189,248,0.4); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">🧾 Wyfakturowano</span>')
+                        else:
+                            badges_a.append('<span style="background:rgba(245,158,11,0.18); color:#fcd34d; border:1px solid rgba(245,158,11,0.45); border-radius:999px; padding:1px 7px; font-size:11px; font-weight:700;">🧾 Do faktury</span>')
+
+                    border_col = "#10b981" if (a_settled and (not a_wants_inv or a_invoiced)) else "#f59e0b"
                     render_html(f"""
-                    <div class="dep-card" style="border-left-color:#64748b;">
+                    <div class="dep-card" style="border-left-color:{border_col};">
                         <div class="dep-card-header">
                             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                 <span class="dep-id-badge">#{a_code}</span>
@@ -3687,11 +3771,29 @@ elif active_page == "deposits" and st.session_state["authenticated"]:
                             <span>📞 {a_ph}</span>
                             <span>🛞 {a_size} • {a_brand}</span>
                             <span>📍 Była lok.: {a_loc}</span>
+                            <span style="color:#34d399; font-weight:700;">💰 {a_price} zł</span>
+                            {''.join(badges_a)}
                         </div>
                     </div>
                     """)
+
+                    chk_cols = st.columns(2 if a_wants_inv else 1)
+                    with chk_cols[0]:
+                        st.markdown('<span class="keep-inline"></span>', unsafe_allow_html=True)
+                        new_settled = st.checkbox("✅ Rozliczono", value=a_settled, key=f"arch_chk_settled_{a_id}_{idx_a}")
+                        if new_settled != a_settled:
+                            a["settled"] = bool(new_settled)
+                            save_db(db_data)
+                            st.rerun()
+                    if a_wants_inv:
+                        with chk_cols[1]:
+                            new_invoiced = st.checkbox("🧾 Wyfakturowano", value=a_invoiced, key=f"arch_chk_inv_{a_id}_{idx_a}")
+                            if new_invoiced != a_invoiced:
+                                a["invoiced"] = bool(new_invoiced)
+                                save_db(db_data)
+                                st.rerun()
             else:
-                st.info("Brak wpisów w archiwum dla podanej frazy.")
+                st.info("Brak wpisów w archiwum dla podanych kryteriów.")
         else:
             st.info("Archiwum jest puste.")
 
